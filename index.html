@@ -622,7 +622,11 @@
         confirmFuzzyMerge: (existingName, existingQty, unit, newName) =>
           `發現相似商品「${existingName}」（目前庫存 ${existingQty}${unit}），是否直接合併增加庫存並將「${newName}」整合進商品名稱？`,
         alertBarcodeMerged: (existingName, addQty, newTotal, unit) =>
-          `⚡ 已偵測到相同條碼商品，自動將 +${addQty}${unit} 合併至「${existingName}」（總庫存：${newTotal}${unit}）！`,
+          `⚡ 已偵測到相同條碼且同效期商品，自動將 +${addQty}${unit} 合併至「${existingName}」（總庫存：${newTotal}${unit}）！`,
+        alertBarcodeDiffExpirySplit: (mergedName, count) =>
+          `📅 已偵測到同條碼商品，因效期或開封狀態不同已為您分開建卡，並同步將所有 ${count} 張同條碼卡片名稱更新為「${mergedName}」！`,
+        alertBarcodeNameSynced: (mergedName, count) =>
+          `🔄 已同步將所有 ${count} 張同條碼卡片的商品名稱更新為「${mergedName}」！`,
         alertOpenedOne: (name) => `📦 已拆封 1 份「${name}」，並開始計算開封後效期（PAO）！`,
         expExpired: (d) => `已過期 (${d})`,
         expExpiring: (days, d) => `剩 ${days} 天 (${d})`,
@@ -762,7 +766,11 @@
         confirmFuzzyMerge: (existingName, existingQty, unit, newName) =>
           `Similar item "${existingName}" found (${existingQty} ${unit} in stock). Merge quantity and combine "${newName}" into the product name?`,
         alertBarcodeMerged: (existingName, addQty, newTotal, unit) =>
-          `⚡ Matching barcode found! Merged +${addQty} ${unit} into "${existingName}" (Total: ${newTotal} ${unit}).`,
+          `⚡ Matching barcode & expiry found! Merged +${addQty} ${unit} into "${existingName}" (Total: ${newTotal} ${unit}).`,
+        alertBarcodeDiffExpirySplit: (mergedName, count) =>
+          `📅 Matching barcode detected! Kept separate due to different expiry/opened status, and synced all ${count} cards to "${mergedName}".`,
+        alertBarcodeNameSynced: (mergedName, count) =>
+          `🔄 Synced product name across all ${count} matching barcode cards to "${mergedName}"!`,
         alertOpenedOne: (name) => `📦 Opened 1 "${name}" and started its PAO countdown!`,
         expExpired: (d) => `Expired (${d})`,
         expExpiring: (days, d) => `${days}d left (${d})`,
@@ -1791,7 +1799,7 @@
       document.getElementById('itemModal').classList.add('hidden');
     }
 
-    // ==================== 儲存品項（含同條碼自動歸戶與別名整合進商品主名稱） ====================
+    // ==================== 儲存品項（同條碼全卡片名稱同步 + 不同效期獨立建卡） ====================
 
     function normalizeCompactName(str) {
       return String(str || '').trim().toLowerCase().replace(/\s+/g, '');
@@ -1803,6 +1811,70 @@
       if (!b) return n;
       if (n.toLowerCase().startsWith(b.toLowerCase())) return n;
       return `${b} ${n}`;
+    }
+
+    // 合併並產生統一的商品主名稱與別名清單
+    function computeMergedNaming(baseBrand, baseName, baseAliases, newBrand, newName) {
+      const aliasSet = new Set(baseAliases || []);
+      const incomingLabel = buildCombinedLabel(newBrand, newName);
+      const existingLabel = buildCombinedLabel(baseBrand, baseName);
+
+      let mergedMainName = baseName || newName;
+      const normMain = normalizeCompactName(mergedMainName);
+      const normIncomingName = normalizeCompactName(newName);
+      const normIncomingFull = normalizeCompactName(incomingLabel);
+
+      if (
+        normIncomingName &&
+        normMain &&
+        !normMain.includes(normIncomingName) &&
+        !normMain.includes(normIncomingFull)
+      ) {
+        const appendText = (newBrand && normalizeCompactName(newBrand) !== normalizeCompactName(baseBrand))
+          ? incomingLabel
+          : newName;
+        mergedMainName = `${mergedMainName} (${appendText})`;
+      }
+
+      if (newName && normalizeCompactName(newName) !== normalizeCompactName(mergedMainName)) {
+        aliasSet.add(incomingLabel);
+      }
+      if (newBrand && baseBrand && normalizeCompactName(newBrand) !== normalizeCompactName(baseBrand)) {
+        aliasSet.add(newBrand);
+      }
+      aliasSet.delete(existingLabel);
+      aliasSet.delete(mergedMainName);
+
+      return {
+        mergedBrand: baseBrand || newBrand,
+        mergedName: mergedMainName,
+        mergedAliases: Array.from(aliasSet)
+      };
+    }
+
+    // 將同一條碼底下的「所有卡片」（不論已開封、未開封或不同效期）同步更新名稱與別名
+    async function syncAllSameBarcodeCards(barcode, unifiedBrand, unifiedName, unifiedAliases, fallbackPhoto) {
+      if (!barcode) return 0;
+      const sameBarcodeItems = inventory.filter(x => (x.barcode || '').trim() === barcode);
+      if (sameBarcodeItems.length === 0) return 0;
+
+      for (const card of sameBarcodeItems) {
+        const combinedAliases = new Set([...(card.aliases || []), ...(unifiedAliases || [])]);
+        if (card.name && normalizeCompactName(card.name) !== normalizeCompactName(unifiedName)) {
+          combinedAliases.add(buildCombinedLabel(card.brand, card.name));
+        }
+        combinedAliases.delete(unifiedName);
+        combinedAliases.delete(buildCombinedLabel(unifiedBrand, unifiedName));
+
+        card.brand = unifiedBrand || card.brand;
+        card.name = unifiedName;
+        card.aliases = Array.from(combinedAliases);
+        if (!card.photo && fallbackPhoto) card.photo = fallbackPhoto;
+        card.updatedAt = Date.now();
+        await pushToFirebase(card);
+      }
+      saveLocalInventory();
+      return sameBarcodeItems.length;
     }
 
     async function saveItem(e) {
@@ -1822,7 +1894,7 @@
       const note = document.getElementById('itemNote').value.trim();
       const photo = document.getElementById('itemPhotoData').value;
 
-      // 編輯既有限定品項模式：直接覆寫更新
+      // 1. 編輯既有限定品項模式：更新本筆，並同步更新所有同條碼卡片的名稱與別名
       if (editId) {
         const existingIdx = inventory.findIndex(x => x.id === editId);
         const oldAliases = existingIdx >= 0 ? (inventory[existingIdx].aliases || []) : [];
@@ -1851,6 +1923,11 @@
         saveLocalInventory();
         await pushToFirebase(updatedItem);
 
+        let syncedCount = 1;
+        if (barcode) {
+          syncedCount = await syncAllSameBarcodeCards(barcode, brand, name, oldAliases, photo);
+        }
+
         if (barcode && name) {
           const meta = { brand, name, category, pao };
           localBarcodeMemory[barcode] = { ...meta, updatedAt: Date.now() };
@@ -1861,26 +1938,123 @@
         closeItemModal();
         renderLocationTabs();
         renderItems();
+        if (syncedCount > 1) {
+          alert(t('alertBarcodeNameSynced', buildCombinedLabel(brand, name), syncedCount));
+        }
         return;
       }
 
-      // 新增模式：檢查是否可與現有同條碼或中英文別名品項合併
-      let mergeTarget = null;
+      // 2. 新增模式：先檢查庫存中是否已有「相同條碼」的卡片
       const isNewOpened = Boolean(openDate);
+      const sameBarcodeList = barcode
+        ? inventory.filter(x => (x.barcode || '').trim() === barcode)
+        : [];
 
-      if (barcode) {
-        mergeTarget =
-          inventory.find(x => (x.barcode || '').trim() === barcode && Boolean(x.openDate) === isNewOpened) ||
-          inventory.find(x => (x.barcode || '').trim() === barcode);
+      if (sameBarcodeList.length > 0) {
+        // 先以現有同條碼卡片為基底，整合中英文名稱
+        const representative = sameBarcodeList[0];
+        const allExistingAliases = Array.from(new Set(sameBarcodeList.flatMap(x => x.aliases || [])));
+        const { mergedBrand, mergedName, mergedAliases } = computeMergedNaming(
+          representative.brand,
+          representative.name,
+          allExistingAliases,
+          brand,
+          name
+        );
+        const sharedPhoto = photo || sameBarcodeList.find(x => x.photo)?.photo || '';
+
+        // 檢查是否有「同開封狀態」且「同效期（或其中一方未填效期）」可累加數量的卡片
+        const exactMatchCard = sameBarcodeList.find(x =>
+          Boolean(x.openDate) === isNewOpened &&
+          ((x.expDate || '') === (expDate || '') || !x.expDate || !expDate)
+        );
+
+        if (exactMatchCard) {
+          // 效期與狀態一致 -> 累加數量，並把所有同條碼卡片名稱一起更新
+          const mergedExpDate = (exactMatchCard.expDate && expDate)
+            ? (expDate < exactMatchCard.expDate ? expDate : exactMatchCard.expDate)
+            : (exactMatchCard.expDate || expDate || '');
+
+          exactMatchCard.qty = (Number(exactMatchCard.qty) || 0) + (qty || 1);
+          exactMatchCard.expDate = mergedExpDate;
+          if (!exactMatchCard.location && location) exactMatchCard.location = location;
+          if (minQty !== null && (exactMatchCard.minQty === null || exactMatchCard.minQty === undefined)) {
+            exactMatchCard.minQty = minQty;
+          }
+          if (note && !(exactMatchCard.note || '').includes(note)) {
+            exactMatchCard.note = exactMatchCard.note ? `${exactMatchCard.note} / ${note}` : note;
+          }
+
+          await syncAllSameBarcodeCards(barcode, mergedBrand, mergedName, mergedAliases, sharedPhoto);
+
+          if (barcode && mergedName) {
+            const meta = { brand: mergedBrand, name: mergedName, category, pao };
+            localBarcodeMemory[barcode] = { ...meta, updatedAt: Date.now() };
+            localStorage.setItem('beauty_barcode_memory', JSON.stringify(localBarcodeMemory));
+            await syncBarcodeWithConsensus(barcode, meta);
+          }
+
+          closeItemModal();
+          renderLocationTabs();
+          renderItems();
+          alert(
+            t(
+              'alertBarcodeMerged',
+              buildCombinedLabel(mergedBrand, mergedName),
+              qty || 1,
+              exactMatchCard.qty,
+              translateUnit(exactMatchCard.unit)
+            )
+          );
+          return;
+        } else {
+          // 效期不同（或一瓶已開封、一瓶未開封）-> 保留獨立卡片不混併，但所有同條碼卡片名稱全部同步更新！
+          const newCard = {
+            id: 'item_' + Date.now(),
+            category,
+            barcode,
+            brand: mergedBrand,
+            name: mergedName,
+            aliases: mergedAliases,
+            location,
+            qty,
+            minQty,
+            unit,
+            expDate,
+            pao,
+            openDate,
+            note,
+            photo: sharedPhoto,
+            updatedAt: Date.now()
+          };
+
+          inventory.unshift(newCard);
+          const totalSynced = await syncAllSameBarcodeCards(barcode, mergedBrand, mergedName, mergedAliases, sharedPhoto);
+
+          if (barcode && mergedName) {
+            const meta = { brand: mergedBrand, name: mergedName, category, pao };
+            localBarcodeMemory[barcode] = { ...meta, updatedAt: Date.now() };
+            localStorage.setItem('beauty_barcode_memory', JSON.stringify(localBarcodeMemory));
+            await syncBarcodeWithConsensus(barcode, meta);
+          }
+
+          closeItemModal();
+          renderLocationTabs();
+          renderItems();
+          alert(t('alertBarcodeDiffExpirySplit', buildCombinedLabel(mergedBrand, mergedName), totalSynced));
+          return;
+        }
       }
 
-      if (!mergeTarget && name) {
+      // 3. 無條碼時的同名 / 模糊比對合併
+      let mergeTarget = null;
+      if (name) {
         const incomingFull = normalizeCompactName(buildCombinedLabel(brand, name));
         const incomingShort = normalizeCompactName(name);
 
-        // 1. 精準名稱或既有別名匹配
         mergeTarget = inventory.find(x => {
           if (Boolean(x.openDate) !== isNewOpened) return false;
+          if (x.expDate && expDate && x.expDate !== expDate) return false;
           const candidates = [
             x.name,
             buildCombinedLabel(x.brand, x.name),
@@ -1889,10 +2063,10 @@
           return candidates.includes(incomingFull) || candidates.includes(incomingShort);
         });
 
-        // 2. 無條碼時的模糊中英文包含比對（跳出確認詢問是否合併）
         if (!mergeTarget && !barcode && incomingShort.length >= 2) {
           const fuzzyCandidate = inventory.find(x => {
             if (Boolean(x.openDate) !== isNewOpened) return false;
+            if (x.expDate && expDate && x.expDate !== expDate) return false;
             const targetFull = normalizeCompactName(buildCombinedLabel(x.brand, x.name));
             return (
               targetFull.length >= 2 &&
@@ -1912,45 +2086,21 @@
       }
 
       if (mergeTarget) {
-        // 整理並去重複的中英文別名清單
-        const aliasSet = new Set(mergeTarget.aliases || []);
-        const incomingLabel = buildCombinedLabel(brand, name);
-        const existingLabel = buildCombinedLabel(mergeTarget.brand, mergeTarget.name);
-
-        // 若新輸入的名稱尚未包含在目前主品名中，自動串接整合進商品主名稱
-        let mergedMainName = mergeTarget.name;
-        const normMain = normalizeCompactName(mergeTarget.name);
-        const normIncomingName = normalizeCompactName(name);
-        const normIncomingFull = normalizeCompactName(incomingLabel);
-
-        if (
-          normIncomingName &&
-          !normMain.includes(normIncomingName) &&
-          !normMain.includes(normIncomingFull)
-        ) {
-          const appendText = (brand && normalizeCompactName(brand) !== normalizeCompactName(mergeTarget.brand))
-            ? incomingLabel
-            : name;
-          mergedMainName = `${mergeTarget.name} (${appendText})`;
-        }
-
-        // 同時收錄進 aliases 供精準搜尋比對
-        if (name && normIncomingName !== normMain) {
-          aliasSet.add(incomingLabel);
-        }
-        if (brand && mergeTarget.brand && normalizeCompactName(brand) !== normalizeCompactName(mergeTarget.brand)) {
-          aliasSet.add(brand);
-        }
-        aliasSet.delete(existingLabel);
-        aliasSet.delete(mergedMainName);
-
+        const { mergedBrand, mergedName, mergedAliases } = computeMergedNaming(
+          mergeTarget.brand,
+          mergeTarget.name,
+          mergeTarget.aliases || [],
+          brand,
+          name
+        );
         const mergedExpDate = (mergeTarget.expDate && expDate)
           ? (expDate < mergeTarget.expDate ? expDate : mergeTarget.expDate)
           : (mergeTarget.expDate || expDate || '');
 
-        mergeTarget.name = mergedMainName;
+        mergeTarget.brand = mergedBrand;
+        mergeTarget.name = mergedName;
+        mergeTarget.aliases = mergedAliases;
         mergeTarget.qty = (Number(mergeTarget.qty) || 0) + (qty || 1);
-        mergeTarget.aliases = Array.from(aliasSet);
         mergeTarget.expDate = mergedExpDate;
         if (!mergeTarget.barcode && barcode) mergeTarget.barcode = barcode;
         if (!mergeTarget.photo && photo) mergeTarget.photo = photo;
@@ -1965,13 +2115,6 @@
 
         saveLocalInventory();
         await pushToFirebase(mergeTarget);
-
-        if (barcode && name) {
-          const meta = { brand: mergeTarget.brand || brand, name: mergeTarget.name, category, pao };
-          localBarcodeMemory[barcode] = { ...meta, updatedAt: Date.now() };
-          localStorage.setItem('beauty_barcode_memory', JSON.stringify(localBarcodeMemory));
-          await syncBarcodeWithConsensus(barcode, meta);
-        }
 
         closeItemModal();
         renderLocationTabs();
@@ -1988,7 +2131,7 @@
         return;
       }
 
-      // 全新獨立品項：建立新節點
+      // 4. 全新獨立品項：建立新節點
       const newItem = {
         id: 'item_' + Date.now(),
         category,
@@ -2034,7 +2177,6 @@
       const currentQty = Number(item.qty) || 1;
       const displayName = buildCombinedLabel(item.brand, item.name);
 
-      // 情況 A：庫存僅剩 1 瓶 -> 直接在原卡片標記今日開封，啟動 PAO 效期計算
       if (currentQty <= 1) {
         item.openDate = todayStr;
         item.updatedAt = Date.now();
@@ -2045,7 +2187,6 @@
         return;
       }
 
-      // 情況 B：庫存有 2 瓶以上 -> 原囤貨卡片減 1，並拆出一筆「已開封」使用中卡片
       item.qty = currentQty - 1;
       item.updatedAt = Date.now();
       saveLocalInventory();
@@ -2054,6 +2195,7 @@
       const existingOpenedCard = inventory.find(x =>
         x.id !== item.id &&
         Boolean(x.openDate) &&
+        ((x.expDate || '') === (item.expDate || '')) &&
         (
           (item.barcode && (x.barcode || '').trim() === item.barcode.trim()) ||
           (normalizeCompactName(x.name) === normalizeCompactName(item.name) &&
