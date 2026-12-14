@@ -620,7 +620,7 @@
         btnCardEmpty: '✨ 空瓶',
         aliasTagPrefix: '別名：',
         confirmFuzzyMerge: (existingName, existingQty, unit, newName) =>
-          `發現相似商品「${existingName}」（目前庫存 ${existingQty}${unit}），是否直接合併增加庫存並將「${newName}」收錄為別名？`,
+          `發現相似商品「${existingName}」（目前庫存 ${existingQty}${unit}），是否直接合併增加庫存並將「${newName}」整合進商品名稱？`,
         alertBarcodeMerged: (existingName, addQty, newTotal, unit) =>
           `⚡ 已偵測到相同條碼商品，自動將 +${addQty}${unit} 合併至「${existingName}」（總庫存：${newTotal}${unit}）！`,
         alertOpenedOne: (name) => `📦 已拆封 1 份「${name}」，並開始計算開封後效期（PAO）！`,
@@ -760,7 +760,7 @@
         btnCardEmpty: '✨ Empty',
         aliasTagPrefix: 'AKA: ',
         confirmFuzzyMerge: (existingName, existingQty, unit, newName) =>
-          `Similar item "${existingName}" found (${existingQty} ${unit} in stock). Merge quantity and add "${newName}" as a searchable alias?`,
+          `Similar item "${existingName}" found (${existingQty} ${unit} in stock). Merge quantity and combine "${newName}" into the product name?`,
         alertBarcodeMerged: (existingName, addQty, newTotal, unit) =>
           `⚡ Matching barcode found! Merged +${addQty} ${unit} into "${existingName}" (Total: ${newTotal} ${unit}).`,
         alertOpenedOne: (name) => `📦 Opened 1 "${name}" and started its PAO countdown!`,
@@ -1791,7 +1791,7 @@
       document.getElementById('itemModal').classList.add('hidden');
     }
 
-    // ==================== 儲存品項（含同條碼自動歸戶與中英文別名合併） ====================
+    // ==================== 儲存品項（含同條碼自動歸戶與別名整合進商品主名稱） ====================
 
     function normalizeCompactName(str) {
       return String(str || '').trim().toLowerCase().replace(/\s+/g, '');
@@ -1869,7 +1869,6 @@
       const isNewOpened = Boolean(openDate);
 
       if (barcode) {
-        // 優先找相同開封狀態的同條碼品項，其次找任何同條碼品項
         mergeTarget =
           inventory.find(x => (x.barcode || '').trim() === barcode && Boolean(x.openDate) === isNewOpened) ||
           inventory.find(x => (x.barcode || '').trim() === barcode);
@@ -1913,24 +1912,43 @@
       }
 
       if (mergeTarget) {
-        // 合併數量、收錄中英文別名、保留較早效期與封面圖
+        // 整理並去重複的中英文別名清單
         const aliasSet = new Set(mergeTarget.aliases || []);
         const incomingLabel = buildCombinedLabel(brand, name);
         const existingLabel = buildCombinedLabel(mergeTarget.brand, mergeTarget.name);
 
-        if (name && normalizeCompactName(name) !== normalizeCompactName(mergeTarget.name)) {
+        // 若新輸入的名稱尚未包含在目前主品名中，自動串接整合進商品主名稱
+        let mergedMainName = mergeTarget.name;
+        const normMain = normalizeCompactName(mergeTarget.name);
+        const normIncomingName = normalizeCompactName(name);
+        const normIncomingFull = normalizeCompactName(incomingLabel);
+
+        if (
+          normIncomingName &&
+          !normMain.includes(normIncomingName) &&
+          !normMain.includes(normIncomingFull)
+        ) {
+          const appendText = (brand && normalizeCompactName(brand) !== normalizeCompactName(mergeTarget.brand))
+            ? incomingLabel
+            : name;
+          mergedMainName = `${mergeTarget.name} (${appendText})`;
+        }
+
+        // 同時收錄進 aliases 供精準搜尋比對
+        if (name && normIncomingName !== normMain) {
           aliasSet.add(incomingLabel);
         }
         if (brand && mergeTarget.brand && normalizeCompactName(brand) !== normalizeCompactName(mergeTarget.brand)) {
           aliasSet.add(brand);
         }
         aliasSet.delete(existingLabel);
-        aliasSet.delete(mergeTarget.name);
+        aliasSet.delete(mergedMainName);
 
         const mergedExpDate = (mergeTarget.expDate && expDate)
           ? (expDate < mergeTarget.expDate ? expDate : mergeTarget.expDate)
           : (mergeTarget.expDate || expDate || '');
 
+        mergeTarget.name = mergedMainName;
         mergeTarget.qty = (Number(mergeTarget.qty) || 0) + (qty || 1);
         mergeTarget.aliases = Array.from(aliasSet);
         mergeTarget.expDate = mergedExpDate;
@@ -2033,7 +2051,6 @@
       saveLocalInventory();
       await pushToFirebase(item);
 
-      // 檢查同空間內是否已有同商品的「已開封」卡片，若有則直接併入該已開封卡片
       const existingOpenedCard = inventory.find(x =>
         x.id !== item.id &&
         Boolean(x.openDate) &&
