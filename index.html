@@ -116,7 +116,7 @@
     <section class="space-y-2">
       <div class="relative">
         <i class="fa-solid fa-magnifying-glass absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-sm"></i>
-        <input type="text" id="searchInput" oninput="renderItems()" placeholder="搜尋品牌、品名、存放位置、色號或條碼..."
+        <input type="text" id="searchInput" oninput="renderItems()" placeholder="搜尋品牌、品名、中英文別名、位置或條碼..."
           class="w-full pl-9 pr-4 py-2.5 bg-white border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-rose-400" />
       </div>
 
@@ -229,6 +229,15 @@
             <label class="block text-xs font-bold text-slate-700 mb-1" data-i18n="lblName">商品名稱 *</label>
             <input type="text" id="itemName" required placeholder="完整品名與容量" class="w-full px-3 py-2.5 bg-white border border-slate-300 rounded-xl text-sm" />
           </div>
+        </div>
+
+        <!-- 已合併的中英文別名顯示區（若有別名才顯示） -->
+        <div id="aliasDisplayBox" class="hidden bg-indigo-50/70 border border-indigo-100 rounded-2xl p-3 space-y-1">
+          <div class="text-[11px] font-bold text-indigo-800 flex items-center gap-1">
+            <i class="fa-solid fa-language text-indigo-600"></i>
+            <span data-i18n="lblAliases">已整合別名（支援中英文同步搜尋）</span>
+          </div>
+          <div id="aliasTagList" class="flex flex-wrap gap-1.5"></div>
         </div>
 
         <!-- 📍 存放位置選擇 -->
@@ -467,7 +476,6 @@
     const EMPTIES_STORAGE_KEY = 'beauty_stock_empties';
     const BARCODE_CONSENSUS_THRESHOLD = 2;
 
-    // 常見存放位置雙語對照表（維持資料庫原始值，切換介面語言時自動顯示對應語言）
     const LOCATION_DISPLAY_MAP = {
       '化妝台': { 'zh-TW': '化妝台', 'en': 'Vanity' },
       'vanity': { 'zh-TW': '化妝台', 'en': 'Vanity' },
@@ -485,7 +493,6 @@
       'nightstand': { 'zh-TW': '床頭櫃', 'en': 'Nightstand' }
     };
 
-    // 常見數量單位雙語對照表
     const UNIT_DISPLAY_MAP = {
       '瓶': { 'zh-TW': '瓶', 'en': 'btl' },
       '罐': { 'zh-TW': '罐', 'en': 'jar' },
@@ -513,7 +520,7 @@
         statOpened: '已開封',
         statExpiring: '效期預警',
         statLow: '低庫存',
-        searchPlaceholder: '搜尋品牌、品名、存放位置、色號或條碼...',
+        searchPlaceholder: '搜尋品牌、品名、中英文別名、位置或條碼...',
         catAll: '全部',
         catSkincare: '保養品',
         catMakeup: '化妝品',
@@ -539,6 +546,7 @@
         phBrand: '例：TOKIO INKARAMI、肌研',
         lblName: '商品名稱 *',
         phName: '完整品名與容量',
+        lblAliases: '已整合別名（支援中英文同步搜尋）',
         lblLocation: '存放位置',
         locationHint: '點選快速填入或直接輸入自訂位置',
         phLocation: '例：化妝台、浴室櫃、囤貨箱...',
@@ -608,7 +616,14 @@
         emptyListDesc: '點擊右上角「+ 新增」，直接拍商品正面即可自動建檔',
         badgeOpened: '已開封',
         badgeLow: '低庫存',
+        btnCardOpen1: '📦 開封 1',
         btnCardEmpty: '✨ 空瓶',
+        aliasTagPrefix: '別名：',
+        confirmFuzzyMerge: (existingName, existingQty, unit, newName) =>
+          `發現相似商品「${existingName}」（目前庫存 ${existingQty}${unit}），是否直接合併增加庫存並將「${newName}」收錄為別名？`,
+        alertBarcodeMerged: (existingName, addQty, newTotal, unit) =>
+          `⚡ 已偵測到相同條碼商品，自動將 +${addQty}${unit} 合併至「${existingName}」（總庫存：${newTotal}${unit}）！`,
+        alertOpenedOne: (name) => `📦 已拆封 1 份「${name}」，並開始計算開封後效期（PAO）！`,
         expExpired: (d) => `已過期 (${d})`,
         expExpiring: (days, d) => `剩 ${days} 天 (${d})`,
         expNormal: (d) => `效期至 ${d}`,
@@ -645,7 +660,7 @@
         statOpened: 'Opened',
         statExpiring: 'Expiring',
         statLow: 'Low Stock',
-        searchPlaceholder: 'Search brand, name, location, shade, or barcode...',
+        searchPlaceholder: 'Search brand, name, aliases, location, or barcode...',
         catAll: 'All',
         catSkincare: 'Skincare',
         catMakeup: 'Makeup',
@@ -671,6 +686,7 @@
         phBrand: 'e.g. CeraVe, Laneige, Shiseido',
         lblName: 'Product Name *',
         phName: 'Full product name & volume',
+        lblAliases: 'Merged Aliases (Bilingual Search Enabled)',
         lblLocation: 'Storage Location',
         locationHint: 'Tap a preset or type a custom spot',
         phLocation: 'e.g. Vanity, Bathroom Cabinet, Bin...',
@@ -740,7 +756,14 @@
         emptyListDesc: 'Tap "+ Add" above and snap the front label to auto-log',
         badgeOpened: 'Opened',
         badgeLow: 'Low Stock',
+        btnCardOpen1: '📦 Open 1',
         btnCardEmpty: '✨ Empty',
+        aliasTagPrefix: 'AKA: ',
+        confirmFuzzyMerge: (existingName, existingQty, unit, newName) =>
+          `Similar item "${existingName}" found (${existingQty} ${unit} in stock). Merge quantity and add "${newName}" as a searchable alias?`,
+        alertBarcodeMerged: (existingName, addQty, newTotal, unit) =>
+          `⚡ Matching barcode found! Merged +${addQty} ${unit} into "${existingName}" (Total: ${newTotal} ${unit}).`,
+        alertOpenedOne: (name) => `📦 Opened 1 "${name}" and started its PAO countdown!`,
         expExpired: (d) => `Expired (${d})`,
         expExpiring: (days, d) => `${days}d left (${d})`,
         expNormal: (d) => `Exp ${d}`,
@@ -1727,6 +1750,11 @@
       document.getElementById('ocrResultBox').classList.add('hidden');
       setThumbPreview('');
 
+      const aliasBox = document.getElementById('aliasDisplayBox');
+      const aliasListEl = document.getElementById('aliasTagList');
+      aliasBox.classList.add('hidden');
+      aliasListEl.innerHTML = '';
+
       if (item) {
         document.getElementById('modalTitle').textContent = t('modalEditTitle');
         document.getElementById('editItemId').value = item.id;
@@ -1743,6 +1771,13 @@
         document.getElementById('itemOpenDate').value = item.openDate || '';
         document.getElementById('itemNote').value = item.note || '';
         if (item.photo) setThumbPreview(item.photo);
+
+        if (Array.isArray(item.aliases) && item.aliases.length > 0) {
+          aliasBox.classList.remove('hidden');
+          aliasListEl.innerHTML = item.aliases.map(al =>
+            `<span class="px-2 py-0.5 rounded-lg bg-white border border-indigo-200 text-[11px] font-medium text-indigo-700">${al}</span>`
+          ).join('');
+        }
       } else {
         document.getElementById('modalTitle').textContent = t('modalAddTitle');
         document.getElementById('editItemId').value = '';
@@ -1756,38 +1791,206 @@
       document.getElementById('itemModal').classList.add('hidden');
     }
 
+    // ==================== 儲存品項（含同條碼自動歸戶與中英文別名合併） ====================
+
+    function normalizeCompactName(str) {
+      return String(str || '').trim().toLowerCase().replace(/\s+/g, '');
+    }
+
+    function buildCombinedLabel(brand, name) {
+      const b = (brand || '').trim();
+      const n = (name || '').trim();
+      if (!b) return n;
+      if (n.toLowerCase().startsWith(b.toLowerCase())) return n;
+      return `${b} ${n}`;
+    }
+
     async function saveItem(e) {
       e.preventDefault();
-      const id = document.getElementById('editItemId').value || ('item_' + Date.now());
+      const editId = document.getElementById('editItemId').value;
       const barcode = document.getElementById('itemBarcode').value.trim();
       const brand = document.getElementById('itemBrand').value.trim();
       const name = document.getElementById('itemName').value.trim();
       const category = document.getElementById('itemCategory').value;
       const location = document.getElementById('itemLocation').value.trim();
+      const qty = parseInt(document.getElementById('itemQty').value || '0', 10);
+      const minQty = document.getElementById('itemMinQty').value !== '' ? parseInt(document.getElementById('itemMinQty').value, 10) : null;
+      const unit = document.getElementById('itemUnit').value.trim() || t('defaultUnit');
+      const expDate = document.getElementById('itemExpDate').value;
       const pao = parseInt(document.getElementById('itemPao').value || '0', 10);
+      const openDate = document.getElementById('itemOpenDate').value;
+      const note = document.getElementById('itemNote').value.trim();
+      const photo = document.getElementById('itemPhotoData').value;
 
+      // 編輯既有限定品項模式：直接覆寫更新
+      if (editId) {
+        const existingIdx = inventory.findIndex(x => x.id === editId);
+        const oldAliases = existingIdx >= 0 ? (inventory[existingIdx].aliases || []) : [];
+        const updatedItem = {
+          id: editId,
+          category,
+          barcode,
+          brand,
+          name,
+          aliases: oldAliases,
+          location,
+          qty,
+          minQty,
+          unit,
+          expDate,
+          pao,
+          openDate,
+          note,
+          photo,
+          updatedAt: Date.now()
+        };
+
+        if (existingIdx >= 0) inventory[existingIdx] = updatedItem;
+        else inventory.unshift(updatedItem);
+
+        saveLocalInventory();
+        await pushToFirebase(updatedItem);
+
+        if (barcode && name) {
+          const meta = { brand, name, category, pao };
+          localBarcodeMemory[barcode] = { ...meta, updatedAt: Date.now() };
+          localStorage.setItem('beauty_barcode_memory', JSON.stringify(localBarcodeMemory));
+          await syncBarcodeWithConsensus(barcode, meta);
+        }
+
+        closeItemModal();
+        renderLocationTabs();
+        renderItems();
+        return;
+      }
+
+      // 新增模式：檢查是否可與現有同條碼或中英文別名品項合併
+      let mergeTarget = null;
+      const isNewOpened = Boolean(openDate);
+
+      if (barcode) {
+        // 優先找相同開封狀態的同條碼品項，其次找任何同條碼品項
+        mergeTarget =
+          inventory.find(x => (x.barcode || '').trim() === barcode && Boolean(x.openDate) === isNewOpened) ||
+          inventory.find(x => (x.barcode || '').trim() === barcode);
+      }
+
+      if (!mergeTarget && name) {
+        const incomingFull = normalizeCompactName(buildCombinedLabel(brand, name));
+        const incomingShort = normalizeCompactName(name);
+
+        // 1. 精準名稱或既有別名匹配
+        mergeTarget = inventory.find(x => {
+          if (Boolean(x.openDate) !== isNewOpened) return false;
+          const candidates = [
+            x.name,
+            buildCombinedLabel(x.brand, x.name),
+            ...(x.aliases || [])
+          ].map(normalizeCompactName).filter(Boolean);
+          return candidates.includes(incomingFull) || candidates.includes(incomingShort);
+        });
+
+        // 2. 無條碼時的模糊中英文包含比對（跳出確認詢問是否合併）
+        if (!mergeTarget && !barcode && incomingShort.length >= 2) {
+          const fuzzyCandidate = inventory.find(x => {
+            if (Boolean(x.openDate) !== isNewOpened) return false;
+            const targetFull = normalizeCompactName(buildCombinedLabel(x.brand, x.name));
+            return (
+              targetFull.length >= 2 &&
+              (targetFull.includes(incomingShort) || incomingFull.includes(targetFull))
+            );
+          });
+
+          if (fuzzyCandidate) {
+            const displayTargetName = buildCombinedLabel(fuzzyCandidate.brand, fuzzyCandidate.name);
+            const displayUnit = translateUnit(fuzzyCandidate.unit);
+            const ok = confirm(
+              t('confirmFuzzyMerge', displayTargetName, fuzzyCandidate.qty ?? 1, displayUnit, buildCombinedLabel(brand, name))
+            );
+            if (ok) mergeTarget = fuzzyCandidate;
+          }
+        }
+      }
+
+      if (mergeTarget) {
+        // 合併數量、收錄中英文別名、保留較早效期與封面圖
+        const aliasSet = new Set(mergeTarget.aliases || []);
+        const incomingLabel = buildCombinedLabel(brand, name);
+        const existingLabel = buildCombinedLabel(mergeTarget.brand, mergeTarget.name);
+
+        if (name && normalizeCompactName(name) !== normalizeCompactName(mergeTarget.name)) {
+          aliasSet.add(incomingLabel);
+        }
+        if (brand && mergeTarget.brand && normalizeCompactName(brand) !== normalizeCompactName(mergeTarget.brand)) {
+          aliasSet.add(brand);
+        }
+        aliasSet.delete(existingLabel);
+        aliasSet.delete(mergeTarget.name);
+
+        const mergedExpDate = (mergeTarget.expDate && expDate)
+          ? (expDate < mergeTarget.expDate ? expDate : mergeTarget.expDate)
+          : (mergeTarget.expDate || expDate || '');
+
+        mergeTarget.qty = (Number(mergeTarget.qty) || 0) + (qty || 1);
+        mergeTarget.aliases = Array.from(aliasSet);
+        mergeTarget.expDate = mergedExpDate;
+        if (!mergeTarget.barcode && barcode) mergeTarget.barcode = barcode;
+        if (!mergeTarget.photo && photo) mergeTarget.photo = photo;
+        if (!mergeTarget.location && location) mergeTarget.location = location;
+        if (minQty !== null && (mergeTarget.minQty === null || mergeTarget.minQty === undefined)) {
+          mergeTarget.minQty = minQty;
+        }
+        if (note && !(mergeTarget.note || '').includes(note)) {
+          mergeTarget.note = mergeTarget.note ? `${mergeTarget.note} / ${note}` : note;
+        }
+        mergeTarget.updatedAt = Date.now();
+
+        saveLocalInventory();
+        await pushToFirebase(mergeTarget);
+
+        if (barcode && name) {
+          const meta = { brand: mergeTarget.brand || brand, name: mergeTarget.name, category, pao };
+          localBarcodeMemory[barcode] = { ...meta, updatedAt: Date.now() };
+          localStorage.setItem('beauty_barcode_memory', JSON.stringify(localBarcodeMemory));
+          await syncBarcodeWithConsensus(barcode, meta);
+        }
+
+        closeItemModal();
+        renderLocationTabs();
+        renderItems();
+        alert(
+          t(
+            'alertBarcodeMerged',
+            buildCombinedLabel(mergeTarget.brand, mergeTarget.name),
+            qty || 1,
+            mergeTarget.qty,
+            translateUnit(mergeTarget.unit)
+          )
+        );
+        return;
+      }
+
+      // 全新獨立品項：建立新節點
       const newItem = {
-        id,
+        id: 'item_' + Date.now(),
         category,
         barcode,
         brand,
         name,
+        aliases: [],
         location,
-        qty: parseInt(document.getElementById('itemQty').value || '0', 10),
-        minQty: document.getElementById('itemMinQty').value !== '' ? parseInt(document.getElementById('itemMinQty').value, 10) : null,
-        unit: document.getElementById('itemUnit').value.trim() || t('defaultUnit'),
-        expDate: document.getElementById('itemExpDate').value,
+        qty,
+        minQty,
+        unit,
+        expDate,
         pao,
-        openDate: document.getElementById('itemOpenDate').value,
-        note: document.getElementById('itemNote').value.trim(),
-        photo: document.getElementById('itemPhotoData').value,
+        openDate,
+        note,
+        photo,
         updatedAt: Date.now()
       };
 
-      const idx = inventory.findIndex(x => x.id === id);
-      if (idx >= 0) inventory[idx] = newItem;
-      else inventory.unshift(newItem);
-
+      inventory.unshift(newItem);
       saveLocalInventory();
       await pushToFirebase(newItem);
 
@@ -1801,6 +2004,68 @@
       closeItemModal();
       renderLocationTabs();
       renderItems();
+    }
+
+    // ==================== 一鍵開封 (Open 1) 分流與 PAO 效期啟動 ====================
+
+    async function openOneBottle(id) {
+      const item = inventory.find(x => x.id === id);
+      if (!item || item.openDate) return;
+
+      const todayStr = new Date().toISOString().split('T')[0];
+      const currentQty = Number(item.qty) || 1;
+      const displayName = buildCombinedLabel(item.brand, item.name);
+
+      // 情況 A：庫存僅剩 1 瓶 -> 直接在原卡片標記今日開封，啟動 PAO 效期計算
+      if (currentQty <= 1) {
+        item.openDate = todayStr;
+        item.updatedAt = Date.now();
+        saveLocalInventory();
+        renderItems();
+        await pushToFirebase(item);
+        alert(t('alertOpenedOne', displayName));
+        return;
+      }
+
+      // 情況 B：庫存有 2 瓶以上 -> 原囤貨卡片減 1，並拆出一筆「已開封」使用中卡片
+      item.qty = currentQty - 1;
+      item.updatedAt = Date.now();
+      saveLocalInventory();
+      await pushToFirebase(item);
+
+      // 檢查同空間內是否已有同商品的「已開封」卡片，若有則直接併入該已開封卡片
+      const existingOpenedCard = inventory.find(x =>
+        x.id !== item.id &&
+        Boolean(x.openDate) &&
+        (
+          (item.barcode && (x.barcode || '').trim() === item.barcode.trim()) ||
+          (normalizeCompactName(x.name) === normalizeCompactName(item.name) &&
+           normalizeCompactName(x.brand) === normalizeCompactName(item.brand))
+        )
+      );
+
+      if (existingOpenedCard) {
+        existingOpenedCard.qty = (Number(existingOpenedCard.qty) || 0) + 1;
+        existingOpenedCard.openDate = todayStr;
+        existingOpenedCard.updatedAt = Date.now();
+        saveLocalInventory();
+        await pushToFirebase(existingOpenedCard);
+      } else {
+        const openedCard = {
+          ...item,
+          id: 'item_' + Date.now() + '_open',
+          qty: 1,
+          openDate: todayStr,
+          updatedAt: Date.now()
+        };
+        inventory.unshift(openedCard);
+        saveLocalInventory();
+        await pushToFirebase(openedCard);
+      }
+
+      renderLocationTabs();
+      renderItems();
+      alert(t('alertOpenedOne', displayName));
     }
 
     async function adjustQty(id, delta) {
@@ -1935,7 +2200,8 @@
 
         if (q) {
           const locTranslated = translateLocation(item.location || '');
-          const hay = `${item.brand || ''} ${item.name || ''} ${item.location || ''} ${locTranslated} ${item.note || ''} ${item.barcode || ''}`.toLowerCase();
+          const aliasJoined = Array.isArray(item.aliases) ? item.aliases.join(' ') : '';
+          const hay = `${item.brand || ''} ${item.name || ''} ${aliasJoined} ${item.location || ''} ${locTranslated} ${item.note || ''} ${item.barcode || ''}`.toLowerCase();
           if (!hay.includes(q)) return false;
         }
         return true;
@@ -1964,6 +2230,8 @@
         const itemJsonAttr = JSON.stringify(item).replace(/'/g, "&#39;");
         const displayLocation = translateLocation(item.location);
         const displayUnit = translateUnit(item.unit);
+        const hasAliases = Array.isArray(item.aliases) && item.aliases.length > 0;
+        const canOneClickOpen = !item.openDate && (Number(item.qty) || 0) >= 1;
 
         return `
           <div onclick='openItemModal(${itemJsonAttr})'
@@ -1981,6 +2249,7 @@
                 ${item.brand ? `<span class="text-xs font-bold text-rose-600 truncate">${item.brand}</span>` : ''}
               </div>
               <div class="text-sm font-bold text-slate-800 truncate">${item.name}</div>
+              ${hasAliases ? `<div class="text-[10px] text-indigo-600/90 truncate">${t('aliasTagPrefix')}${item.aliases.join(' / ')}</div>` : ''}
               <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
                 ${item.openDate ? `<span class="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 font-medium">${t('badgeOpened')}</span>` : ''}
                 ${isLow ? `<span class="px-1.5 py-0.5 rounded bg-rose-50 text-rose-600 font-bold">${t('badgeLow')}</span>` : ''}
@@ -1995,12 +2264,15 @@
                 <span class="text-xs font-extrabold min-w-[2.2rem] text-center">${item.qty ?? 1}${displayUnit}</span>
                 <button type="button" onclick="adjustQty('${item.id}', 1)" class="w-6 h-6 rounded-lg bg-white text-slate-600 font-bold shadow-2xs">+</button>
               </div>
-              <div class="flex items-center gap-2 text-xs">
+              <div class="flex items-center gap-1.5 text-xs">
+                ${canOneClickOpen ? `
+                  <button type="button" onclick="openOneBottle('${item.id}')" class="px-2 py-0.5 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-200/80 text-sky-700 font-bold text-[11px]">
+                    ${t('btnCardOpen1')}
+                  </button>` : ''}
                 <button type="button" onclick="openFinishBottleModal('${item.id}')" class="px-2 py-0.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200/80 text-amber-700 font-bold text-[11px]">
                   ${t('btnCardEmpty')}
                 </button>
-                <button type="button" onclick='openItemModal(${itemJsonAttr})' class="text-slate-400 hover:text-indigo-600"><i class="fa-solid fa-pen"></i></button>
-                <button type="button" onclick="removeItem('${item.id}')" class="text-slate-400 hover:text-rose-600"><i class="fa-solid fa-trash"></i></button>
+                <button type="button" onclick="removeItem('${item.id}')" class="text-slate-400 hover:text-rose-600 pl-0.5"><i class="fa-solid fa-trash"></i></button>
               </div>
             </div>
           </div>`;
