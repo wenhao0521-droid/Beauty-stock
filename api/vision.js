@@ -16,6 +16,11 @@ export default async function handler(req, res) {
       return res.status(400).json({ success: false, error: '缺少圖片資料 (imageBase64)' });
     }
 
+    // 保險起見，確保移除任何可能殘留的 data:image/...;base64, 前綴
+    const cleanBase64 = String(imageBase64).includes(',')
+      ? String(imageBase64).split(',')[1]
+      : String(imageBase64);
+
     const prompt = `辨識圖片中的美妝、保養或日用品包裝（若圖片旋轉請自動校正方向閱讀），只回傳純 JSON：
 {
   "brand": "品牌名稱（優先中英或日英並列，如 Hada Labo 肌研）",
@@ -25,7 +30,6 @@ export default async function handler(req, res) {
   "note": "色號、款式或規格備註（無則留空）"
 }`;
 
-    // 直接首選官方指定的最新極速模型 gemini-3.5-flash-lite
     const models = ['gemini-3.5-flash', 'gemini-3.5-flash-lite'];
     let lastStatus = 500;
     let lastData = null;
@@ -42,16 +46,18 @@ export default async function handler(req, res) {
             contents: [{
               parts: [
                 { text: prompt },
-                { inline_data: { mime_type: mimeType || 'image/jpeg', data: imageBase64 } }
+                {
+                  inlineData: {
+                    mimeType: mimeType || 'image/jpeg',
+                    data: cleanBase64
+                  }
+                }
               ]
             }],
             generationConfig: {
               responseMimeType: 'application/json',
               temperature: 0.1,
-              maxOutputTokens: 256,
-              thinkingConfig: {
-                thinkingBudget: 0
-              }
+              maxOutputTokens: 256
             }
           })
         });
@@ -87,7 +93,8 @@ export default async function handler(req, res) {
 
         lastStatus = response.status;
         lastData = data;
-        if (![503, 429, 404].includes(response.status)) break;
+        // 遇到 400/404/429/503 都自動改試下一個備援模型
+        if (![400, 404, 429, 503].includes(response.status)) break;
       } catch (innerErr) {
         lastData = { error: { message: innerErr.message } };
       }
