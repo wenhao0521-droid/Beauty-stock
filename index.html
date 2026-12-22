@@ -1252,6 +1252,31 @@
       } catch (e) {}
     }
 
+    // ==================== 品牌正規化核心（自動合併大小寫 & 中英文雙語品牌） ====================
+
+    function normalizeBrandKey(rawBrand) {
+      const s = (rawBrand || '').trim();
+      if (!s) return '__UNASSIGNED__';
+
+      // 先取出純英文/數字/常見符號前綴（例如 "ILLIYOON 一理潤" -> "illiyoon"、"Curél 柯潤" -> "curél"）
+      const engMatch = s.match(/^[A-Za-zÀ-ÿ0-9\s.'&:+-]+/);
+      if (engMatch) {
+        const cleanEng = engMatch[0].trim().toLowerCase().replace(/[\s.'&:+-]+/g, '');
+        if (cleanEng.length >= 2) return cleanEng;
+      }
+
+      // 純中文品牌則忽略空白與大小寫
+      return s.toLowerCase().replace(/\s+/g, '');
+    }
+
+    // 依文字長度自動決定最適字體大小，避免變成 "..."
+    function getAdaptiveTitleClass(text) {
+      const len = (text || '').length;
+      if (len <= 10) return 'text-sm leading-tight';
+      if (len <= 15) return 'text-xs leading-tight';
+      return 'text-[11px] leading-tight';
+    }
+
     // ==================== 存放位置／品牌大卡片導航切換 ====================
 
     function selectPresetLocation(locName) {
@@ -2419,15 +2444,37 @@
 
         const groups = {};
         baseFiltered.forEach(item => {
-          const rawKey = groupMode === 'location'
-            ? (translateLocation(item.location) || t('unassignedLocation'))
-            : ((item.brand || '').trim() || t('unassignedBrand'));
-          if (!groups[rawKey]) groups[rawKey] = { items: [], opened: 0, expiring: 0, low: 0 };
-          groups[rawKey].items.push(item);
-          if (item.openDate) groups[rawKey].opened++;
+          let groupKey, displayLabel;
+          if (groupMode === 'location') {
+            const loc = translateLocation(item.location) || t('unassignedLocation');
+            groupKey = loc;
+            displayLabel = loc;
+          } else {
+            const rawBrand = (item.brand || '').trim();
+            groupKey = normalizeBrandKey(rawBrand);
+            displayLabel = rawBrand || t('unassignedBrand');
+          }
+
+          if (!groups[groupKey]) {
+            groups[groupKey] = {
+              displayLabel,
+              items: [],
+              opened: 0,
+              expiring: 0,
+              low: 0
+            };
+          } else if (groupMode === 'brand') {
+            // 如果同一組裡有更完整的名稱（例如包含中文的雙語名），優先用較完整的那個顯示
+            if (displayLabel.length > groups[groupKey].displayLabel.length) {
+              groups[groupKey].displayLabel = displayLabel;
+            }
+          }
+
+          groups[groupKey].items.push(item);
+          if (item.openDate) groups[groupKey].opened++;
           const exp = getExpiryStatus(item);
-          if (exp.status === 'expired' || exp.status === 'expiring') groups[rawKey].expiring++;
-          if (item.minQty !== null && item.minQty !== undefined && item.qty <= item.minQty) groups[rawKey].low++;
+          if (exp.status === 'expired' || exp.status === 'expiring') groups[groupKey].expiring++;
+          if (item.minQty !== null && item.minQty !== undefined && item.qty <= item.minQty) groups[groupKey].low++;
         });
 
         const sortedKeys = Object.keys(groups).sort((a, b) => groups[b].items.length - groups[a].items.length);
@@ -2435,14 +2482,15 @@
         listEl.className = 'grid grid-cols-2 gap-3 pb-24';
         listEl.innerHTML = sortedKeys.map(key => {
           const g = groups[key];
-          const style = getGroupStyle(key);
+          const style = getGroupStyle(g.displayLabel);
+          const titleClass = getAdaptiveTitleClass(g.displayLabel);
           const safeKey = key.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
           return `
             <div onclick="openGroup('${safeKey}')"
-              class="cursor-pointer ${style.bg} rounded-2xl p-3.5 border ${style.border} shadow-xs active:scale-[0.98] transition flex flex-col justify-between min-h-[116px]">
-              <div class="flex items-start justify-between gap-1">
-                <span class="text-sm font-extrabold text-slate-800 line-clamp-1">${style.icon} ${key}</span>
-                <i class="fa-solid fa-chevron-right text-[11px] text-slate-400 mt-1 shrink-0"></i>
+              class="cursor-pointer ${style.bg} rounded-2xl p-3.5 border ${style.border} shadow-xs active:scale-[0.98] transition flex flex-col justify-between min-h-[118px]">
+              <div class="flex items-start justify-between gap-1.5">
+                <span class="${titleClass} font-extrabold text-slate-800 break-words flex-1">${style.icon} ${g.displayLabel}</span>
+                <i class="fa-solid fa-chevron-right text-[10px] text-slate-400 mt-1 shrink-0"></i>
               </div>
               <div class="my-1.5">
                 <span class="text-2xl font-black text-slate-800">${g.items.length}</span>
@@ -2459,13 +2507,27 @@
       }
 
       // === 視角 B：已點進某個群組，或正在搜尋/篩選 -> 顯示上下雙層完整商品卡片清單 ===
+      const finalFiltered = selectedGroup === null
+        ? baseFiltered
+        : baseFiltered.filter(item => {
+            if (groupMode === 'location') {
+              const loc = translateLocation(item.location) || t('unassignedLocation');
+              return loc === selectedGroup;
+            } else {
+              return normalizeBrandKey(item.brand) === selectedGroup;
+            }
+          });
+
       if (selectedGroup !== null) {
         if (modeTabs) modeTabs.classList.add('hidden');
         if (backBtn) {
           backBtn.classList.remove('hidden');
           backBtn.classList.add('inline-flex');
           const label = document.getElementById('backGroupLabel');
-          if (label) label.textContent = t('backToGroups', selectedGroup);
+          const backName = groupMode === 'brand'
+            ? ((finalFiltered[0]?.brand || '').trim() || t('unassignedBrand'))
+            : selectedGroup;
+          if (label) label.textContent = t('backToGroups', backName);
         }
       } else {
         if (modeTabs) modeTabs.classList.remove('hidden');
@@ -2474,15 +2536,6 @@
           backBtn.classList.remove('inline-flex');
         }
       }
-
-      const finalFiltered = selectedGroup === null
-        ? baseFiltered
-        : baseFiltered.filter(item => {
-            const key = groupMode === 'location'
-              ? (translateLocation(item.location) || t('unassignedLocation'))
-              : ((item.brand || '').trim() || t('unassignedBrand'));
-            return key === selectedGroup;
-          });
 
       listEl.className = 'space-y-3 pb-24';
 
