@@ -43,3 +43,22 @@ self.addEventListener('fetch', (event) => {
       .catch(() => caches.match(event.request))
   );
 });
+// ==================== 背景推播接收與點擊 ====================
+self.addEventListener('push', (event) => {
+  if (!event.data) return;
+  const data = event.data.json();
+  event.waitUntil(
+    self.registration.showNotification(data.title || '美妝與日用品庫存管家', {
+      body: data.body || '',
+      icon: '/icon-152.png',
+      badge: '/icon-152.png',
+      tag: 'expiry-digest',
+      data: { url: data.url || '/' }
+    })
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  event.waitUntil(clients.openWindow(event.notification.data?.url || '/'));
+});
