@@ -446,6 +446,18 @@
         </div>
       </div>
 
+      <!-- 到期通知設定區塊（Web Push 背景彙整推播） -->
+      <div class="bg-amber-50/70 border border-amber-100 rounded-2xl p-3 flex items-center justify-between">
+        <div class="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+          <i class="fa-solid fa-bell text-amber-500"></i>
+          <span data-i18n="lblExpiryNotify">到期通知（剩 30 天 / 7 天）</span>
+        </div>
+        <button type="button" onclick="enableExpiryNotifications()" id="notifyToggleBtn"
+          class="px-2.5 py-1 rounded-lg text-xs font-bold bg-amber-500 text-white shadow-2xs transition">
+          開啟通知
+        </button>
+      </div>
+
       <div class="bg-sky-50 border border-sky-200/80 rounded-2xl p-3 text-[11px] text-sky-900 leading-relaxed space-y-1">
         <div class="font-bold" data-i18n="privacyShieldTitle">🔒 獨立資料保護機制已啟用</div>
         <div data-i18n="privacyShieldDesc">每支手機皆擁有獨立隨機空間代碼，確保個人庫存互不干擾；若要與家人共享，只需雙方填入相同的自訂空間代碼即可即時同步。</div>
@@ -492,6 +504,7 @@
   <script>
     const DEFAULT_API_URL = 'https://beauty-stock-omega.vercel.app';
     const DEFAULT_FIREBASE_URL = 'https://beauty-stock-cf6db-default-rtdb.asia-southeast1.firebasedatabase.app';
+    const VAPID_PUBLIC_KEY = 'BIffd930qdkfm5oSH5s-R7w3pGmOCrQjfR5STj1pEdgr8IZUsm9mZgycTX64X3T-zsXd0mSH5HD98t96FxCG92o';
     const PRIMARY_STORAGE_KEY = 'beauty_stock_items';
     const EMPTIES_STORAGE_KEY = 'beauty_stock_empties';
     const BARCODE_CONSENSUS_THRESHOLD = 2;
@@ -623,6 +636,13 @@
         btnRestock: '+ 回購補貨',
         settingsTitle: '專屬雲端空間 & 家庭共享',
         lblLanguage: '介面語言 / Language',
+        lblExpiryNotify: '到期通知（剩 30 天 / 7 天）',
+        btnNotifyOn: '開啟通知',
+        btnNotifyEnabled: '已開啟',
+        btnNotifyBlocked: '已封鎖',
+        alertNotifyUnsupported: '此裝置或瀏覽器暫不支援背景推播通知',
+        alertNotifySuccess: '背景到期彙整通知已開啟！每天早上 9 點若有即將到期商品，會彙整成一則通知提醒您。',
+        alertNotifyFail: (msg) => `開啟背景推播失敗：${msg}`,
         privacyShieldTitle: '🔒 獨立資料保護機制已啟用',
         privacyShieldDesc: '每支手機皆擁有獨立隨機空間代碼，確保個人庫存互不干擾；若要與家人共享，只需雙方填入相同的自訂空間代碼即可即時同步。',
         lblSpaceCode: '我的專屬雲端空間代碼（家庭共享碼）',
@@ -774,6 +794,13 @@
         btnRestock: '+ Restock',
         settingsTitle: 'Personal Cloud Space & Sharing',
         lblLanguage: 'Language / 介面語言',
+        lblExpiryNotify: 'Expiry Alerts (30d / 7d left)',
+        btnNotifyOn: 'Enable',
+        btnNotifyEnabled: 'Enabled',
+        btnNotifyBlocked: 'Blocked',
+        alertNotifyUnsupported: 'Background push notifications are not supported on this browser/device.',
+        alertNotifySuccess: 'Daily expiry digest enabled! You will receive a single summary alert at 9:00 AM if items are expiring soon.',
+        alertNotifyFail: (msg) => `Failed to enable push notifications: ${msg}`,
         privacyShieldTitle: '🔒 Private Space Isolation Active',
         privacyShieldDesc: 'Each device gets a unique random space code to keep inventories private. Share the same code with family members to sync together.',
         lblSpaceCode: 'My Cloud Space Code (Family Sync)',
@@ -925,6 +952,7 @@
         syncTxt.textContent = t('syncSpace', spaceId, inventory.length);
       }
 
+      updateNotifyButtonUI();
       updateStatFilterUI();
       updateGroupModeTabsUI();
       renderItems();
@@ -1056,7 +1084,7 @@
       const target = (node.items && typeof node.items === 'object') ? node.items : node;
       return Object.entries(target)
         .map(([k, v]) => {
-          if (!v || typeof v !== 'object' || k === 'empties') return null;
+          if (!v || typeof v !== 'object' || k === 'empties' || k === 'push_subscriptions' || k === 'notified_log') return null;
           if (!v.name && !v.brand) return null;
           return { id: v.id || k, ...v };
         })
@@ -2617,11 +2645,68 @@
       }).join('');
     }
 
+    // ==================== 背景到期彙整通知（Web Push） ====================
+
+    function urlBase64ToUint8Array(base64String) {
+      const padding = '='.repeat((4 - base64String.length % 4) % 4);
+      const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+      const rawData = window.atob(base64);
+      return Uint8Array.from([...rawData].map(char => char.charCodeAt(0)));
+    }
+
+    function updateNotifyButtonUI() {
+      const btn = document.getElementById('notifyToggleBtn');
+      if (!btn || !('Notification' in window)) return;
+      if (Notification.permission === 'granted') {
+        btn.textContent = t('btnNotifyEnabled');
+        btn.className = 'px-2.5 py-1 rounded-lg text-xs font-bold bg-emerald-500 text-white';
+      } else if (Notification.permission === 'denied') {
+        btn.textContent = t('btnNotifyBlocked');
+        btn.className = 'px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-300 text-slate-600';
+      } else {
+        btn.textContent = t('btnNotifyOn');
+        btn.className = 'px-2.5 py-1 rounded-lg text-xs font-bold bg-amber-500 text-white';
+      }
+    }
+
+    async function enableExpiryNotifications() {
+      if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+        alert(t('alertNotifyUnsupported'));
+        return;
+      }
+
+      const permission = await Notification.requestPermission();
+      updateNotifyButtonUI();
+      if (permission !== 'granted') return;
+
+      try {
+        const reg = await navigator.serviceWorker.ready;
+        const subscription = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY)
+        });
+
+        const { dbUrl, spaceId } = getFirebaseConfig();
+        const deviceKey = 'dev_' + btoa(subscription.endpoint).replace(/[^a-zA-Z0-9]/g, '').slice(-16);
+
+        await fetch(`${dbUrl}/beauty_stock_rooms/${encodeURIComponent(spaceId)}/push_subscriptions/${deviceKey}.json`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(subscription.toJSON())
+        });
+
+        alert(t('alertNotifySuccess'));
+      } catch (err) {
+        alert(t('alertNotifyFail', err.message));
+      }
+    }
+
     function openSettingsModal() {
       const { dbUrl, spaceId } = getFirebaseConfig();
       document.getElementById('settingWorkerUrl').value = getApiBaseUrl();
       document.getElementById('settingFirebaseUrl').value = dbUrl;
       document.getElementById('settingSpaceId').value = spaceId;
+      updateNotifyButtonUI();
       document.getElementById('settingsModal').classList.remove('hidden');
     }
 
