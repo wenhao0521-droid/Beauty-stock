@@ -1258,18 +1258,15 @@
       const s = (rawBrand || '').trim();
       if (!s) return '__UNASSIGNED__';
 
-      // 先取出純英文/數字/常見符號前綴（例如 "ILLIYOON 一理潤" -> "illiyoon"、"Curél 柯潤" -> "curél"）
       const engMatch = s.match(/^[A-Za-zÀ-ÿ0-9\s.'&:+-]+/);
       if (engMatch) {
         const cleanEng = engMatch[0].trim().toLowerCase().replace(/[\s.'&:+-]+/g, '');
         if (cleanEng.length >= 2) return cleanEng;
       }
 
-      // 純中文品牌則忽略空白與大小寫
       return s.toLowerCase().replace(/\s+/g, '');
     }
 
-    // 依文字長度自動決定最適字體大小，避免變成 "..."
     function getAdaptiveTitleClass(text) {
       const len = (text || '').length;
       if (len <= 10) return 'text-sm leading-tight';
@@ -2464,7 +2461,6 @@
               low: 0
             };
           } else if (groupMode === 'brand') {
-            // 如果同一組裡有更完整的名稱（例如包含中文的雙語名），優先用較完整的那個顯示
             if (displayLabel.length > groups[groupKey].displayLabel.length) {
               groups[groupKey].displayLabel = displayLabel;
             }
@@ -2477,7 +2473,14 @@
           if (item.minQty !== null && item.minQty !== undefined && item.qty <= item.minQty) groups[groupKey].low++;
         });
 
-        const sortedKeys = Object.keys(groups).sort((a, b) => groups[b].items.length - groups[a].items.length);
+        const sortedKeys = Object.keys(groups).sort((a, b) => {
+          if (groupMode === 'brand') {
+            if (a === '__UNASSIGNED__') return 1;
+            if (b === '__UNASSIGNED__') return -1;
+            return groups[a].displayLabel.localeCompare(groups[b].displayLabel, 'en', { sensitivity: 'base' });
+          }
+          return groups[b].items.length - groups[a].items.length;
+        });
 
         listEl.className = 'grid grid-cols-2 gap-3 pb-24';
         listEl.innerHTML = sortedKeys.map(key => {
