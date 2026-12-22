@@ -447,15 +447,21 @@
       </div>
 
       <!-- 到期通知設定區塊（Web Push 背景彙整推播） -->
-      <div class="bg-amber-50/70 border border-amber-100 rounded-2xl p-3 flex items-center justify-between">
-        <div class="text-xs font-bold text-slate-700 flex items-center gap-1.5">
-          <i class="fa-solid fa-bell text-amber-500"></i>
-          <span data-i18n="lblExpiryNotify">到期通知（剩 30 天 / 7 天）</span>
+      <div class="bg-amber-50/70 border border-amber-100 rounded-2xl p-3 flex items-center justify-between gap-2">
+        <div class="text-xs font-bold text-slate-700 flex items-center gap-1.5 min-w-0">
+          <i class="fa-solid fa-bell text-amber-500 shrink-0"></i>
+          <span data-i18n="lblExpiryNotify" class="truncate">到期通知（剩 30 天 / 7 天）</span>
         </div>
-        <button type="button" onclick="enableExpiryNotifications()" id="notifyToggleBtn"
-          class="px-2.5 py-1 rounded-lg text-xs font-bold bg-amber-500 text-white shadow-2xs transition">
-          開啟通知
-        </button>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button type="button" onclick="enableExpiryNotifications()" id="notifyToggleBtn"
+            class="px-2.5 py-1 rounded-lg text-xs font-bold bg-amber-500 text-white shadow-2xs transition">
+            開啟通知
+          </button>
+          <button type="button" onclick="disableExpiryNotifications()" id="notifyDisableBtn"
+            class="hidden px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-200 hover:bg-slate-300 text-slate-700 transition">
+            關閉
+          </button>
+        </div>
       </div>
 
       <div class="bg-sky-50 border border-sky-200/80 rounded-2xl p-3 text-[11px] text-sky-900 leading-relaxed space-y-1">
@@ -640,6 +646,10 @@
         btnNotifyOn: '開啟通知',
         btnNotifyEnabled: '已開啟',
         btnNotifyBlocked: '已封鎖',
+        btnNotifyDisable: '關閉',
+        confirmNotifyDisable: '確定要關閉這台裝置的到期推播通知嗎？',
+        alertNotifyDisabled: '已關閉這台裝置的到期推播通知。',
+        alertNotifyDisableFail: (msg) => `關閉通知失敗：${msg}`,
         alertNotifyUnsupported: '此裝置或瀏覽器暫不支援背景推播通知',
         alertNotifySuccess: '背景到期彙整通知已開啟！每天早上 9 點若有即將到期商品，會彙整成一則通知提醒您。',
         alertNotifyFail: (msg) => `開啟背景推播失敗：${msg}`,
@@ -798,6 +808,10 @@
         btnNotifyOn: 'Enable',
         btnNotifyEnabled: 'Enabled',
         btnNotifyBlocked: 'Blocked',
+        btnNotifyDisable: 'Disable',
+        confirmNotifyDisable: 'Turn off expiry push notifications on this device?',
+        alertNotifyDisabled: 'Push notifications disabled for this device.',
+        alertNotifyDisableFail: (msg) => `Failed to disable notifications: ${msg}`,
         alertNotifyUnsupported: 'Background push notifications are not supported on this browser/device.',
         alertNotifySuccess: 'Daily expiry digest enabled! You will receive a single summary alert at 9:00 AM if items are expiring soon.',
         alertNotifyFail: (msg) => `Failed to enable push notifications: ${msg}`,
@@ -976,8 +990,8 @@
     let localBarcodeMemory = JSON.parse(localStorage.getItem('beauty_barcode_memory') || localStorage.getItem('barcode_cache') || '{}');
     let currentCategory = '全部';
     let currentFilter = 'all';
-    let groupMode = 'location';   // 'location' | 'brand'
-    let selectedGroup = null;     // null = 大卡片總覽；字串 = 進入該群組的雙層清單
+    let groupMode = 'location';
+    let selectedGroup = null;
     let html5QrCode = null;
     let activeRoomWriteUrl = '';
     let activeEmptiesWriteUrl = '';
@@ -1280,7 +1294,7 @@
       } catch (e) {}
     }
 
-    // ==================== 品牌正規化核心（自動合併大小寫 & 中英文雙語品牌） ====================
+    // ==================== 品牌正規化核心 ====================
 
     function normalizeBrandKey(rawBrand) {
       const s = (rawBrand || '').trim();
@@ -1520,7 +1534,7 @@
       if (rec.photo) setThumbPreview(rec.photo);
     }
 
-    // ==================== 圖片 EXIF 自動轉正與壓縮核心（極速版） ====================
+    // ==================== 圖片 EXIF 自動轉正與壓縮核心 ====================
 
     async function processPhotoWithAutoOrientation(file) {
       const AI_MAX_SIZE = 768;
@@ -1893,7 +1907,7 @@
       document.getElementById('itemModal').classList.add('hidden');
     }
 
-    // ==================== 儲存品項（同條碼全卡片名稱同步 + 不同效期獨立建卡） ====================
+    // ==================== 儲存品項 ====================
 
     function normalizeCompactName(str) {
       return String(str || '').trim().toLowerCase().replace(/\s+/g, '');
@@ -2448,7 +2462,6 @@
       const backBtn = document.getElementById('btnBackToGroups');
       const isFiltering = q.length > 0 || currentFilter !== 'all';
 
-      // === 視角 A：未點進群組且無搜尋/狀態篩選 -> 顯示 2 欄式大卡片總覽 ===
       if (selectedGroup === null && !isFiltering) {
         if (modeTabs) modeTabs.classList.remove('hidden');
         if (backBtn) {
@@ -2537,7 +2550,6 @@
         return;
       }
 
-      // === 視角 B：已點進某個群組，或正在搜尋/篩選 -> 顯示上下雙層完整商品卡片清單 ===
       const finalFiltered = selectedGroup === null
         ? baseFiltered
         : baseFiltered.filter(item => {
@@ -2598,7 +2610,6 @@
         return `
           <div onclick='openItemModal(${itemJsonAttr})'
             class="cursor-pointer bg-white rounded-2xl p-3.5 border border-slate-100 hover:border-rose-300 active:scale-[0.995] shadow-xs space-y-2.5 transition">
-            <!-- 上層：圖片 + 滿版寬度文字區 -->
             <div class="flex gap-3 items-start">
               <div class="w-16 h-16 rounded-xl bg-rose-50/70 border border-rose-100 flex items-center justify-center overflow-hidden shrink-0">
                 ${item.photo
@@ -2623,7 +2634,6 @@
               </div>
             </div>
 
-            <!-- 下層：獨立操作列（不擠壓品名） -->
             <div onclick="event.stopPropagation()" class="flex items-center justify-between pt-2 border-t border-slate-100">
               <div class="flex items-center gap-1.5 bg-slate-50 rounded-xl p-1 border border-slate-200/70">
                 <button type="button" onclick="adjustQty('${item.id}', -1)" class="w-7 h-7 rounded-lg bg-white text-slate-600 font-bold shadow-2xs">-</button>
@@ -2645,7 +2655,7 @@
       }).join('');
     }
 
-    // ==================== 背景到期彙整通知（Web Push） ====================
+    // ==================== 背景到期彙整通知（Web Push + 自動 unsubscribe 防呆 + 關閉通知） ====================
 
     function urlBase64ToUint8Array(base64String) {
       const padding = '='.repeat((4 - base64String.length % 4) % 4);
@@ -2654,18 +2664,34 @@
       return Uint8Array.from([...rawData].map(char => char.charCodeAt(0)));
     }
 
-    function updateNotifyButtonUI() {
+    async function updateNotifyButtonUI() {
       const btn = document.getElementById('notifyToggleBtn');
+      const disableBtn = document.getElementById('notifyDisableBtn');
       if (!btn || !('Notification' in window)) return;
-      if (Notification.permission === 'granted') {
-        btn.textContent = t('btnNotifyEnabled');
-        btn.className = 'px-2.5 py-1 rounded-lg text-xs font-bold bg-emerald-500 text-white';
-      } else if (Notification.permission === 'denied') {
+
+      if (disableBtn) disableBtn.textContent = t('btnNotifyDisable');
+
+      let isSubscribed = false;
+      if ('serviceWorker' in navigator && 'PushManager' in window && Notification.permission === 'granted') {
+        try {
+          const reg = await navigator.serviceWorker.ready;
+          const sub = await reg.pushManager.getSubscription();
+          isSubscribed = !!sub;
+        } catch (e) {}
+      }
+
+      if (Notification.permission === 'denied') {
         btn.textContent = t('btnNotifyBlocked');
         btn.className = 'px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-300 text-slate-600';
+        if (disableBtn) disableBtn.classList.add('hidden');
+      } else if (isSubscribed) {
+        btn.textContent = t('btnNotifyEnabled');
+        btn.className = 'px-2.5 py-1 rounded-lg text-xs font-bold bg-emerald-500 text-white';
+        if (disableBtn) disableBtn.classList.remove('hidden');
       } else {
         btn.textContent = t('btnNotifyOn');
         btn.className = 'px-2.5 py-1 rounded-lg text-xs font-bold bg-amber-500 text-white';
+        if (disableBtn) disableBtn.classList.add('hidden');
       }
     }
 
@@ -2676,11 +2702,20 @@
       }
 
       const permission = await Notification.requestPermission();
-      updateNotifyButtonUI();
-      if (permission !== 'granted') return;
+      if (permission !== 'granted') {
+        await updateNotifyButtonUI();
+        return;
+      }
 
       try {
         const reg = await navigator.serviceWorker.ready;
+
+        // 自動防呆：若已有舊訂閱，先取消舊訂閱再重新註冊，避免 VAPID 金鑰不同步報錯
+        const existingSub = await reg.pushManager.getSubscription();
+        if (existingSub) {
+          await existingSub.unsubscribe();
+        }
+
         const subscription = await reg.pushManager.subscribe({
           userVisibleOnly: true,
           applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY)
@@ -2695,9 +2730,44 @@
           body: JSON.stringify(subscription.toJSON())
         });
 
+        localStorage.setItem('beauty_push_device_key', deviceKey);
+        await updateNotifyButtonUI();
         alert(t('alertNotifySuccess'));
       } catch (err) {
+        await updateNotifyButtonUI();
         alert(t('alertNotifyFail', err.message));
+      }
+    }
+
+    async function disableExpiryNotifications() {
+      if (!confirm(t('confirmNotifyDisable'))) return;
+
+      try {
+        let deviceKey = localStorage.getItem('beauty_push_device_key') || '';
+
+        if ('serviceWorker' in navigator) {
+          const reg = await navigator.serviceWorker.ready;
+          const existingSub = await reg.pushManager.getSubscription();
+          if (existingSub) {
+            if (!deviceKey) {
+              deviceKey = 'dev_' + btoa(existingSub.endpoint).replace(/[^a-zA-Z0-9]/g, '').slice(-16);
+            }
+            await existingSub.unsubscribe();
+          }
+        }
+
+        if (deviceKey) {
+          const { dbUrl, spaceId } = getFirebaseConfig();
+          await fetch(`${dbUrl}/beauty_stock_rooms/${encodeURIComponent(spaceId)}/push_subscriptions/${deviceKey}.json`, {
+            method: 'DELETE'
+          });
+          localStorage.removeItem('beauty_push_device_key');
+        }
+
+        await updateNotifyButtonUI();
+        alert(t('alertNotifyDisabled'));
+      } catch (err) {
+        alert(t('alertNotifyDisableFail', err.message));
       }
     }
 
