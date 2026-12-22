@@ -1,6 +1,7 @@
 import webpush from 'web-push';
 
 const FIREBASE_URL = (process.env.FIREBASE_URL || 'https://beauty-stock-cf6db-default-rtdb.asia-southeast1.firebasedatabase.app').replace(/\/+$/, '');
+const FIREBASE_AUTH = process.env.FIREBASE_DB_SECRET ? `?auth=${process.env.FIREBASE_DB_SECRET}` : '';
 
 webpush.setVapidDetails(
   process.env.VAPID_SUBJECT || 'mailto:wenhao0521@gmail.com',
@@ -29,8 +30,11 @@ export default async function handler(req, res) {
   }
 
   try {
-    const roomsRes = await fetch(`${FIREBASE_URL}/beauty_stock_rooms.json`);
-    if (!roomsRes.ok) throw new Error('Failed to fetch Firebase rooms');
+    const roomsRes = await fetch(`${FIREBASE_URL}/beauty_stock_rooms.json${FIREBASE_AUTH}`);
+    if (!roomsRes.ok) {
+      const errDetail = await roomsRes.text();
+      throw new Error(`Failed to fetch Firebase rooms (${roomsRes.status}): ${errDetail}`);
+    }
     const rooms = await roomsRes.json();
     if (!rooms) return res.status(200).json({ ok: true, sentRooms: 0 });
 
@@ -91,7 +95,7 @@ export default async function handler(req, res) {
           await webpush.sendNotification(subscription, payload);
         } catch (err) {
           if (err.statusCode === 404 || err.statusCode === 410) {
-            await fetch(`${FIREBASE_URL}/beauty_stock_rooms/${encodeURIComponent(spaceId)}/push_subscriptions/${encodeURIComponent(subKey)}.json`, {
+            await fetch(`${FIREBASE_URL}/beauty_stock_rooms/${encodeURIComponent(spaceId)}/push_subscriptions/${encodeURIComponent(subKey)}.json${FIREBASE_AUTH}`, {
               method: 'DELETE'
             });
           }
@@ -99,7 +103,7 @@ export default async function handler(req, res) {
       }
 
       if (logChanged) {
-        await fetch(`${FIREBASE_URL}/beauty_stock_rooms/${encodeURIComponent(spaceId)}/notified_log.json`, {
+        await fetch(`${FIREBASE_URL}/beauty_stock_rooms/${encodeURIComponent(spaceId)}/notified_log.json${FIREBASE_AUTH}`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(notifiedLog)
