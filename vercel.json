@@ -4,5 +4,11 @@
     { "source": "/vision", "destination": "/api/vision" },
     { "source": "/barcode", "destination": "/api/barcode" },
     { "source": "/test", "destination": "/api/test" }
+  ],
+  "crons": [
+    {
+      "path": "/api/cron-expiry",
+      "schedule": "0 1 * * *"
+    }
   ]
 }
