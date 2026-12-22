@@ -36,9 +36,10 @@ export default async function handler(req, res) {
       throw new Error(`Failed to fetch Firebase rooms (${roomsRes.status}): ${errDetail}`);
     }
     const rooms = await roomsRes.json();
-    if (!rooms) return res.status(200).json({ ok: true, sentRooms: 0 });
+    if (!rooms) return res.status(200).json({ ok: true, sentRooms: 0, results: [] });
 
     let sentRooms = 0;
+    const results = [];
 
     for (const [spaceId, roomData] of Object.entries(rooms)) {
       if (!roomData || typeof roomData !== 'object') continue;
@@ -92,8 +93,16 @@ export default async function handler(req, res) {
 
       for (const [subKey, subscription] of Object.entries(subs)) {
         try {
-          await webpush.sendNotification(subscription, payload);
+          const pushRes = await webpush.sendNotification(subscription, payload);
+          results.push({ spaceId, subKey, status: 'ok', statusCode: pushRes.statusCode });
         } catch (err) {
+          results.push({
+            spaceId,
+            subKey,
+            status: 'error',
+            statusCode: err.statusCode,
+            body: err.body || err.message
+          });
           if (err.statusCode === 404 || err.statusCode === 410) {
             await fetch(`${FIREBASE_URL}/beauty_stock_rooms/${encodeURIComponent(spaceId)}/push_subscriptions/${encodeURIComponent(subKey)}.json${FIREBASE_AUTH}`, {
               method: 'DELETE'
@@ -113,7 +122,7 @@ export default async function handler(req, res) {
       sentRooms++;
     }
 
-    return res.status(200).json({ ok: true, sentRooms });
+    return res.status(200).json({ ok: true, sentRooms, results });
   } catch (err) {
     return res.status(500).json({ error: err.message });
   }
