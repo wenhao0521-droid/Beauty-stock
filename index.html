@@ -112,8 +112,8 @@
       </button>
     </section>
 
-    <!-- 搜尋、分類與存放位置篩選 -->
-    <section class="space-y-2">
+    <!-- 搜尋、分類與視角切換（依存放位置 / 依品牌） -->
+    <section class="space-y-2.5">
       <div class="relative">
         <i class="fa-solid fa-magnifying-glass absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-sm"></i>
         <input type="text" id="searchInput" oninput="renderItems()" placeholder="搜尋品牌、品名、中英文別名、位置或條碼..."
@@ -127,10 +127,30 @@
         <button onclick="setCategory('日用品')" data-cat="日用品" data-i18n="catDaily" class="cat-tab px-3.5 py-1.5 rounded-full text-xs font-medium bg-white text-slate-600 border border-slate-200 shrink-0">日用品</button>
       </div>
 
-      <div id="locationFilterBar" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1"></div>
+      <!-- 視角切換與返回控制列 -->
+      <div id="groupControlBar" class="flex items-center justify-between gap-2 pt-0.5">
+        <div id="groupModeTabs" class="inline-flex bg-white p-1 rounded-2xl border border-slate-200/80 shadow-xs">
+          <button type="button" id="btnModeLocation" onclick="setGroupMode('location')"
+            class="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-rose-500 text-white transition flex items-center gap-1">
+            <i class="fa-solid fa-folder text-[11px]"></i>
+            <span data-i18n="modeLocation">依存放位置</span>
+          </button>
+          <button type="button" id="btnModeBrand" onclick="setGroupMode('brand')"
+            class="px-3.5 py-1.5 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-50 transition flex items-center gap-1">
+            <i class="fa-solid fa-tag text-[11px]"></i>
+            <span data-i18n="modeBrand">依品牌</span>
+          </button>
+        </div>
+
+        <button type="button" id="btnBackToGroups" onclick="backToGroups()"
+          class="hidden items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-white border border-slate-200 text-slate-700 text-xs font-bold shadow-xs hover:bg-slate-50 active:scale-[0.98] transition">
+          <i class="fa-solid fa-chevron-left text-[10px]"></i>
+          <span id="backGroupLabel">返回總覽</span>
+        </button>
+      </div>
     </section>
 
-    <!-- 庫存清單列表 -->
+    <!-- 庫存大卡片總覽 / 商品雙層清單 -->
     <section id="itemList" class="space-y-3"></section>
   </main>
 
@@ -525,6 +545,13 @@
         catSkincare: '保養品',
         catMakeup: '化妝品',
         catDaily: '日用品',
+        modeLocation: '依存放位置',
+        modeBrand: '依品牌',
+        backToGroups: (name) => `返回（目前：${name}）`,
+        unassignedLocation: '未分類',
+        unassignedBrand: '未填品牌',
+        cardItemCountUnit: '筆品項',
+        cardExpiringBadge: (n) => `快過期 ${n}`,
         allLocations: '全部位置',
         modalAddTitle: '新增庫存品項',
         modalEditTitle: '編輯 / 查看品項詳情',
@@ -669,6 +696,13 @@
         catSkincare: 'Skincare',
         catMakeup: 'Makeup',
         catDaily: 'Daily Care',
+        modeLocation: 'By Location',
+        modeBrand: 'By Brand',
+        backToGroups: (name) => `Back (${name})`,
+        unassignedLocation: 'Unassigned',
+        unassignedBrand: 'No Brand',
+        cardItemCountUnit: 'items',
+        cardExpiringBadge: (n) => `Exp ${n}`,
         allLocations: 'All Locations',
         modalAddTitle: 'Add Inventory Item',
         modalEditTitle: 'Edit / View Item Details',
@@ -892,7 +926,7 @@
       }
 
       updateStatFilterUI();
-      renderLocationTabs();
+      updateGroupModeTabsUI();
       renderItems();
       updateEmptyAchievementsUI();
     }
@@ -913,8 +947,9 @@
     let emptiesList = [];
     let localBarcodeMemory = JSON.parse(localStorage.getItem('beauty_barcode_memory') || localStorage.getItem('barcode_cache') || '{}');
     let currentCategory = '全部';
-    let currentLocationFilter = 'ALL_LOCATIONS';
     let currentFilter = 'all';
+    let groupMode = 'location';   // 'location' | 'brand'
+    let selectedGroup = null;     // null = 大卡片總覽；字串 = 進入該群組的雙層清單
     let html5QrCode = null;
     let activeRoomWriteUrl = '';
     let activeEmptiesWriteUrl = '';
@@ -1081,7 +1116,6 @@
               saveLocalEmpties();
             }
 
-            renderLocationTabs();
             renderItems();
             updateEmptyAchievementsUI();
 
@@ -1218,52 +1252,63 @@
       } catch (e) {}
     }
 
-    // ==================== 存放位置選擇與快速篩選 ====================
+    // ==================== 存放位置／品牌大卡片導航切換 ====================
 
     function selectPresetLocation(locName) {
       document.getElementById('itemLocation').value = locName;
     }
 
-    function setLocationFilter(loc) {
-      currentLocationFilter = loc;
-      renderLocationTabs();
+    function updateGroupModeTabsUI() {
+      const btnLoc = document.getElementById('btnModeLocation');
+      const btnBrand = document.getElementById('btnModeBrand');
+      if (!btnLoc || !btnBrand) return;
+      btnLoc.className = groupMode === 'location'
+        ? 'px-3.5 py-1.5 rounded-xl text-xs font-bold bg-rose-500 text-white transition flex items-center gap-1'
+        : 'px-3.5 py-1.5 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-50 transition flex items-center gap-1';
+      btnBrand.className = groupMode === 'brand'
+        ? 'px-3.5 py-1.5 rounded-xl text-xs font-bold bg-rose-500 text-white transition flex items-center gap-1'
+        : 'px-3.5 py-1.5 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-50 transition flex items-center gap-1';
+    }
+
+    function setGroupMode(mode) {
+      groupMode = mode;
+      selectedGroup = null;
+      updateGroupModeTabsUI();
       renderItems();
     }
 
-    function renderLocationTabs() {
-      const bar = document.getElementById('locationFilterBar');
-      const rawLocations = Array.from(new Set(
-        inventory.map(it => (it.location || '').trim()).filter(Boolean)
-      ));
+    function openGroup(groupName) {
+      selectedGroup = groupName;
+      renderItems();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
 
-      if (rawLocations.length === 0) {
-        bar.innerHTML = '';
-        currentLocationFilter = 'ALL_LOCATIONS';
-        return;
+    function backToGroups() {
+      selectedGroup = null;
+      renderItems();
+    }
+
+    function getGroupStyle(name) {
+      if (groupMode === 'brand') {
+        return { icon: '🏷️', bg: 'bg-white', border: 'border-rose-100 hover:border-rose-300', badge: 'bg-rose-50 text-rose-600' };
       }
-
-      if (currentLocationFilter !== 'ALL_LOCATIONS' && !rawLocations.includes(currentLocationFilter)) {
-        currentLocationFilter = 'ALL_LOCATIONS';
-      }
-
-      const tabs = [
-        { key: 'ALL_LOCATIONS', label: t('allLocations') },
-        ...rawLocations.map(l => ({ key: l, label: translateLocation(l) }))
-      ];
-
-      bar.innerHTML = tabs.map(tab => {
-        const active = tab.key === currentLocationFilter;
-        return `
-          <button onclick="setLocationFilter('${tab.key.replace(/'/g, "\\'")}')"
-            class="px-2.5 py-1 rounded-full text-[11px] font-bold shrink-0 transition flex items-center gap-1 ${
-              active
-                ? 'bg-sky-600 text-white shadow-2xs ring-2 ring-sky-300'
-                : 'bg-sky-50 text-sky-700 border border-sky-200/80 hover:bg-sky-100'
-            }">
-            <i class="fa-solid fa-location-dot text-[10px]"></i>
-            <span>${tab.label}</span>
-          </button>`;
-      }).join('');
+      const map = {
+        '化妝台': { icon: '💄', bg: 'bg-rose-50/60', border: 'border-rose-200/70 hover:border-rose-300', badge: 'bg-rose-100/80 text-rose-700' },
+        'Vanity': { icon: '💄', bg: 'bg-rose-50/60', border: 'border-rose-200/70 hover:border-rose-300', badge: 'bg-rose-100/80 text-rose-700' },
+        '囤貨箱': { icon: '📦', bg: 'bg-amber-50/60', border: 'border-amber-200/70 hover:border-amber-300', badge: 'bg-amber-100/80 text-amber-700' },
+        'Stock Bin': { icon: '📦', bg: 'bg-amber-50/60', border: 'border-amber-200/70 hover:border-amber-300', badge: 'bg-amber-100/80 text-amber-700' },
+        '浴室鏡櫃': { icon: '🚿', bg: 'bg-emerald-50/60', border: 'border-emerald-200/70 hover:border-emerald-300', badge: 'bg-emerald-100/80 text-emerald-700' },
+        '浴室櫃': { icon: '🚿', bg: 'bg-emerald-50/60', border: 'border-emerald-200/70 hover:border-emerald-300', badge: 'bg-emerald-100/80 text-emerald-700' },
+        'Bathroom': { icon: '🚿', bg: 'bg-emerald-50/60', border: 'border-emerald-200/70 hover:border-emerald-300', badge: 'bg-emerald-100/80 text-emerald-700' },
+        '浴室': { icon: '🛁', bg: 'bg-teal-50/60', border: 'border-teal-200/70 hover:border-teal-300', badge: 'bg-teal-100/80 text-teal-700' },
+        '冰箱冷藏': { icon: '❄️', bg: 'bg-sky-50/60', border: 'border-sky-200/70 hover:border-sky-300', badge: 'bg-sky-100/80 text-sky-700' },
+        'Fridge': { icon: '❄️', bg: 'bg-sky-50/60', border: 'border-sky-200/70 hover:border-sky-300', badge: 'bg-sky-100/80 text-sky-700' },
+        '隨身化妝包': { icon: '👜', bg: 'bg-purple-50/60', border: 'border-purple-200/70 hover:border-purple-300', badge: 'bg-purple-100/80 text-purple-700' },
+        'Pouch': { icon: '👜', bg: 'bg-purple-50/60', border: 'border-purple-200/70 hover:border-purple-300', badge: 'bg-purple-100/80 text-purple-700' },
+        '床頭櫃': { icon: '🛏️', bg: 'bg-indigo-50/60', border: 'border-indigo-200/70 hover:border-indigo-300', badge: 'bg-indigo-100/80 text-indigo-700' },
+        'Nightstand': { icon: '🛏️', bg: 'bg-indigo-50/60', border: 'border-indigo-200/70 hover:border-indigo-300', badge: 'bg-indigo-100/80 text-indigo-700' }
+      };
+      return map[name] || { icon: '📍', bg: 'bg-white', border: 'border-slate-200/80 hover:border-slate-300', badge: 'bg-slate-100 text-slate-600' };
     }
 
     // ==================== 空瓶成就系統邏輯 ====================
@@ -1361,7 +1406,6 @@
       }
 
       closeFinishModal();
-      renderLocationTabs();
       renderItems();
     }
 
@@ -1813,7 +1857,6 @@
       return `${b} ${n}`;
     }
 
-    // 合併並產生統一的商品主名稱與別名清單
     function computeMergedNaming(baseBrand, baseName, baseAliases, newBrand, newName) {
       const aliasSet = new Set(baseAliases || []);
       const incomingLabel = buildCombinedLabel(newBrand, newName);
@@ -1852,7 +1895,6 @@
       };
     }
 
-    // 將同一條碼底下的「所有卡片」（不論已開封、未開封或不同效期）同步更新名稱與別名
     async function syncAllSameBarcodeCards(barcode, unifiedBrand, unifiedName, unifiedAliases, fallbackPhoto) {
       if (!barcode) return 0;
       const sameBarcodeItems = inventory.filter(x => (x.barcode || '').trim() === barcode);
@@ -1894,7 +1936,6 @@
       const note = document.getElementById('itemNote').value.trim();
       const photo = document.getElementById('itemPhotoData').value;
 
-      // 1. 編輯既有限定品項模式：更新本筆，並同步更新所有同條碼卡片的名稱與別名
       if (editId) {
         const existingIdx = inventory.findIndex(x => x.id === editId);
         const oldAliases = existingIdx >= 0 ? (inventory[existingIdx].aliases || []) : [];
@@ -1936,7 +1977,6 @@
         }
 
         closeItemModal();
-        renderLocationTabs();
         renderItems();
         if (syncedCount > 1) {
           alert(t('alertBarcodeNameSynced', buildCombinedLabel(brand, name), syncedCount));
@@ -1944,14 +1984,12 @@
         return;
       }
 
-      // 2. 新增模式：先檢查庫存中是否已有「相同條碼」的卡片
       const isNewOpened = Boolean(openDate);
       const sameBarcodeList = barcode
         ? inventory.filter(x => (x.barcode || '').trim() === barcode)
         : [];
 
       if (sameBarcodeList.length > 0) {
-        // 先以現有同條碼卡片為基底，整合中英文名稱
         const representative = sameBarcodeList[0];
         const allExistingAliases = Array.from(new Set(sameBarcodeList.flatMap(x => x.aliases || [])));
         const { mergedBrand, mergedName, mergedAliases } = computeMergedNaming(
@@ -1963,14 +2001,12 @@
         );
         const sharedPhoto = photo || sameBarcodeList.find(x => x.photo)?.photo || '';
 
-        // 檢查是否有「同開封狀態」且「同效期（或其中一方未填效期）」可累加數量的卡片
         const exactMatchCard = sameBarcodeList.find(x =>
           Boolean(x.openDate) === isNewOpened &&
           ((x.expDate || '') === (expDate || '') || !x.expDate || !expDate)
         );
 
         if (exactMatchCard) {
-          // 效期與狀態一致 -> 累加數量，並把所有同條碼卡片名稱一起更新
           const mergedExpDate = (exactMatchCard.expDate && expDate)
             ? (expDate < exactMatchCard.expDate ? expDate : exactMatchCard.expDate)
             : (exactMatchCard.expDate || expDate || '');
@@ -1995,7 +2031,6 @@
           }
 
           closeItemModal();
-          renderLocationTabs();
           renderItems();
           alert(
             t(
@@ -2008,7 +2043,6 @@
           );
           return;
         } else {
-          // 效期不同（或一瓶已開封、一瓶未開封）-> 保留獨立卡片不混併，但所有同條碼卡片名稱全部同步更新！
           const newCard = {
             id: 'item_' + Date.now(),
             category,
@@ -2039,14 +2073,12 @@
           }
 
           closeItemModal();
-          renderLocationTabs();
           renderItems();
           alert(t('alertBarcodeDiffExpirySplit', buildCombinedLabel(mergedBrand, mergedName), totalSynced));
           return;
         }
       }
 
-      // 3. 無條碼時的同名 / 模糊比對合併
       let mergeTarget = null;
       if (name) {
         const incomingFull = normalizeCompactName(buildCombinedLabel(brand, name));
@@ -2117,7 +2149,6 @@
         await pushToFirebase(mergeTarget);
 
         closeItemModal();
-        renderLocationTabs();
         renderItems();
         alert(
           t(
@@ -2131,7 +2162,6 @@
         return;
       }
 
-      // 4. 全新獨立品項：建立新節點
       const newItem = {
         id: 'item_' + Date.now(),
         category,
@@ -2163,7 +2193,6 @@
       }
 
       closeItemModal();
-      renderLocationTabs();
       renderItems();
     }
 
@@ -2222,7 +2251,6 @@
         await pushToFirebase(openedCard);
       }
 
-      renderLocationTabs();
       renderItems();
       alert(t('alertOpenedOne', displayName));
     }
@@ -2247,7 +2275,6 @@
       if (!confirm(t('confirmDelete'))) return;
       inventory = inventory.filter(x => x.id !== id);
       saveLocalInventory();
-      renderLocationTabs();
       renderItems();
       await deleteFromFirebase(id);
     }
@@ -2328,6 +2355,7 @@
 
     function setFilter(filter) {
       currentFilter = filter;
+      if (filter !== 'all') selectedGroup = null;
       updateStatFilterUI();
       renderItems();
     }
@@ -2348,14 +2376,13 @@
       document.getElementById('countExpiring').textContent = expiringCount;
       document.getElementById('countLow').textContent = lowCount;
 
-      const filtered = inventory.filter(item => {
+      const baseFiltered = inventory.filter(item => {
         if (currentCategory !== '全部' && item.category !== currentCategory) return false;
-        if (currentLocationFilter !== 'ALL_LOCATIONS' && (item.location || '').trim() !== currentLocationFilter) return false;
 
         const exp = getExpiryStatus(item);
         if (currentFilter === 'opened' && !item.openDate) return false;
         if (currentFilter === 'expiring' && exp.status === 'normal') return false;
-        if (currentFilter === 'low' && !(item.minQty !== null && item.qty <= item.minQty)) return false;
+        if (currentFilter === 'low' && !(item.minQty !== null && item.minQty !== undefined && item.qty <= item.minQty)) return false;
 
         if (q) {
           const locTranslated = translateLocation(item.location || '');
@@ -2367,7 +2394,99 @@
       });
 
       const listEl = document.getElementById('itemList');
-      if (filtered.length === 0) {
+      const modeTabs = document.getElementById('groupModeTabs');
+      const backBtn = document.getElementById('btnBackToGroups');
+      const isFiltering = q.length > 0 || currentFilter !== 'all';
+
+      // === 視角 A：未點進群組且無搜尋/狀態篩選 -> 顯示 2 欄式大卡片總覽 ===
+      if (selectedGroup === null && !isFiltering) {
+        if (modeTabs) modeTabs.classList.remove('hidden');
+        if (backBtn) {
+          backBtn.classList.add('hidden');
+          backBtn.classList.remove('inline-flex');
+        }
+
+        if (baseFiltered.length === 0) {
+          listEl.className = 'space-y-3';
+          listEl.innerHTML = `
+            <div class="bg-white rounded-3xl p-8 text-center border border-slate-100 space-y-2">
+              <div class="text-3xl">🧴</div>
+              <div class="text-sm font-bold text-slate-700">${t('emptyListTitle')}</div>
+              <div class="text-xs text-slate-400">${t('emptyListDesc')}</div>
+            </div>`;
+          return;
+        }
+
+        const groups = {};
+        baseFiltered.forEach(item => {
+          const rawKey = groupMode === 'location'
+            ? (translateLocation(item.location) || t('unassignedLocation'))
+            : ((item.brand || '').trim() || t('unassignedBrand'));
+          if (!groups[rawKey]) groups[rawKey] = { items: [], opened: 0, expiring: 0, low: 0 };
+          groups[rawKey].items.push(item);
+          if (item.openDate) groups[rawKey].opened++;
+          const exp = getExpiryStatus(item);
+          if (exp.status === 'expired' || exp.status === 'expiring') groups[rawKey].expiring++;
+          if (item.minQty !== null && item.minQty !== undefined && item.qty <= item.minQty) groups[rawKey].low++;
+        });
+
+        const sortedKeys = Object.keys(groups).sort((a, b) => groups[b].items.length - groups[a].items.length);
+
+        listEl.className = 'grid grid-cols-2 gap-3 pb-24';
+        listEl.innerHTML = sortedKeys.map(key => {
+          const g = groups[key];
+          const style = getGroupStyle(key);
+          const safeKey = key.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+          return `
+            <div onclick="openGroup('${safeKey}')"
+              class="cursor-pointer ${style.bg} rounded-2xl p-3.5 border ${style.border} shadow-xs active:scale-[0.98] transition flex flex-col justify-between min-h-[116px]">
+              <div class="flex items-start justify-between gap-1">
+                <span class="text-sm font-extrabold text-slate-800 line-clamp-1">${style.icon} ${key}</span>
+                <i class="fa-solid fa-chevron-right text-[11px] text-slate-400 mt-1 shrink-0"></i>
+              </div>
+              <div class="my-1.5">
+                <span class="text-2xl font-black text-slate-800">${g.items.length}</span>
+                <span class="text-[11px] font-medium text-slate-500 ml-1">${t('cardItemCountUnit')}</span>
+              </div>
+              <div class="flex flex-wrap gap-1">
+                ${g.opened > 0 ? `<span class="px-1.5 py-0.5 rounded-md ${style.badge} text-[10px] font-bold">${t('badgeOpened')} ${g.opened}</span>` : ''}
+                ${g.expiring > 0 ? `<span class="px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-800 text-[10px] font-bold">${t('cardExpiringBadge', g.expiring)}</span>` : ''}
+                ${g.low > 0 ? `<span class="px-1.5 py-0.5 rounded-md bg-white/85 text-rose-600 text-[10px] font-bold">${t('badgeLow')} ${g.low}</span>` : ''}
+              </div>
+            </div>`;
+        }).join('');
+        return;
+      }
+
+      // === 視角 B：已點進某個群組，或正在搜尋/篩選 -> 顯示上下雙層完整商品卡片清單 ===
+      if (selectedGroup !== null) {
+        if (modeTabs) modeTabs.classList.add('hidden');
+        if (backBtn) {
+          backBtn.classList.remove('hidden');
+          backBtn.classList.add('inline-flex');
+          const label = document.getElementById('backGroupLabel');
+          if (label) label.textContent = t('backToGroups', selectedGroup);
+        }
+      } else {
+        if (modeTabs) modeTabs.classList.remove('hidden');
+        if (backBtn) {
+          backBtn.classList.add('hidden');
+          backBtn.classList.remove('inline-flex');
+        }
+      }
+
+      const finalFiltered = selectedGroup === null
+        ? baseFiltered
+        : baseFiltered.filter(item => {
+            const key = groupMode === 'location'
+              ? (translateLocation(item.location) || t('unassignedLocation'))
+              : ((item.brand || '').trim() || t('unassignedBrand'));
+            return key === selectedGroup;
+          });
+
+      listEl.className = 'space-y-3 pb-24';
+
+      if (finalFiltered.length === 0) {
         listEl.innerHTML = `
           <div class="bg-white rounded-3xl p-8 text-center border border-slate-100 space-y-2">
             <div class="text-3xl">🧴</div>
@@ -2377,7 +2496,7 @@
         return;
       }
 
-      listEl.innerHTML = filtered.map(item => {
+      listEl.innerHTML = finalFiltered.map(item => {
         const exp = getExpiryStatus(item);
         const isLow = item.minQty !== null && item.minQty !== undefined && item.qty <= item.minQty;
         const expBadge = exp.status === 'expired'
@@ -2394,44 +2513,48 @@
 
         return `
           <div onclick='openItemModal(${itemJsonAttr})'
-            class="cursor-pointer bg-white rounded-2xl p-3.5 border border-slate-100 hover:border-rose-300 active:scale-[0.995] shadow-xs flex gap-3 items-center transition">
-            <div class="w-16 h-16 rounded-xl bg-rose-50/70 border border-rose-100 flex items-center justify-center overflow-hidden shrink-0">
-              ${item.photo
-                ? `<img src="${item.photo}" class="w-full h-full object-cover" alt="${item.name}" />`
-                : `<i class="fa-solid fa-pump-soap text-rose-300 text-xl"></i>`}
+            class="cursor-pointer bg-white rounded-2xl p-3.5 border border-slate-100 hover:border-rose-300 active:scale-[0.995] shadow-xs space-y-2.5 transition">
+            <!-- 上層：圖片 + 滿版寬度文字區 -->
+            <div class="flex gap-3 items-start">
+              <div class="w-16 h-16 rounded-xl bg-rose-50/70 border border-rose-100 flex items-center justify-center overflow-hidden shrink-0">
+                ${item.photo
+                  ? `<img src="${item.photo}" class="w-full h-full object-cover" alt="${item.name}" />`
+                  : `<i class="fa-solid fa-pump-soap text-rose-300 text-xl"></i>`}
+              </div>
+
+              <div class="flex-1 min-w-0 space-y-1">
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-bold shrink-0">${translateCategory(item.category)}</span>
+                  ${displayLocation ? `<span class="px-1.5 py-0.5 rounded bg-sky-50 text-sky-700 border border-sky-200/60 text-[10px] font-bold shrink-0">📍 ${displayLocation}</span>` : ''}
+                  ${item.brand ? `<span class="text-xs font-bold text-rose-600">${item.brand}</span>` : ''}
+                </div>
+                <div class="text-sm font-bold text-slate-800 leading-snug line-clamp-2">${item.name}</div>
+                ${hasAliases ? `<div class="text-[11px] text-indigo-600/90 leading-snug line-clamp-1">${t('aliasTagPrefix')}${item.aliases.join(' / ')}</div>` : ''}
+                <div class="flex flex-wrap items-center gap-1.5 text-[11px] pt-0.5">
+                  ${item.openDate ? `<span class="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 font-medium">${t('badgeOpened')}</span>` : ''}
+                  ${isLow ? `<span class="px-1.5 py-0.5 rounded bg-rose-50 text-rose-600 font-bold">${t('badgeLow')}</span>` : ''}
+                  ${expBadge}
+                  ${item.note ? `<span class="text-slate-400">· ${item.note}</span>` : ''}
+                </div>
+              </div>
             </div>
 
-            <div class="flex-1 min-w-0 space-y-1">
-              <div class="flex items-center gap-1.5">
-                <span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-bold shrink-0">${translateCategory(item.category)}</span>
-                ${displayLocation ? `<span class="px-1.5 py-0.5 rounded bg-sky-50 text-sky-700 border border-sky-200/60 text-[10px] font-bold shrink-0">📍 ${displayLocation}</span>` : ''}
-                ${item.brand ? `<span class="text-xs font-bold text-rose-600 truncate">${item.brand}</span>` : ''}
-              </div>
-              <div class="text-sm font-bold text-slate-800 truncate">${item.name}</div>
-              ${hasAliases ? `<div class="text-[10px] text-indigo-600/90 truncate">${t('aliasTagPrefix')}${item.aliases.join(' / ')}</div>` : ''}
-              <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
-                ${item.openDate ? `<span class="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 font-medium">${t('badgeOpened')}</span>` : ''}
-                ${isLow ? `<span class="px-1.5 py-0.5 rounded bg-rose-50 text-rose-600 font-bold">${t('badgeLow')}</span>` : ''}
-                ${expBadge}
-                ${item.note ? `<span class="text-slate-400 truncate">· ${item.note}</span>` : ''}
-              </div>
-            </div>
-
-            <div onclick="event.stopPropagation()" class="flex flex-col items-end gap-1.5 shrink-0">
+            <!-- 下層：獨立操作列（不擠壓品名） -->
+            <div onclick="event.stopPropagation()" class="flex items-center justify-between pt-2 border-t border-slate-100">
               <div class="flex items-center gap-1.5 bg-slate-50 rounded-xl p-1 border border-slate-200/70">
-                <button type="button" onclick="adjustQty('${item.id}', -1)" class="w-6 h-6 rounded-lg bg-white text-slate-600 font-bold shadow-2xs">-</button>
-                <span class="text-xs font-extrabold min-w-[2.2rem] text-center">${item.qty ?? 1}${displayUnit}</span>
-                <button type="button" onclick="adjustQty('${item.id}', 1)" class="w-6 h-6 rounded-lg bg-white text-slate-600 font-bold shadow-2xs">+</button>
+                <button type="button" onclick="adjustQty('${item.id}', -1)" class="w-7 h-7 rounded-lg bg-white text-slate-600 font-bold shadow-2xs">-</button>
+                <span class="text-xs font-extrabold min-w-[2.6rem] text-center">${item.qty ?? 1}${displayUnit}</span>
+                <button type="button" onclick="adjustQty('${item.id}', 1)" class="w-7 h-7 rounded-lg bg-white text-slate-600 font-bold shadow-2xs">+</button>
               </div>
-              <div class="flex items-center gap-1.5 text-xs">
+              <div class="flex items-center gap-2 text-xs">
                 ${canOneClickOpen ? `
-                  <button type="button" onclick="openOneBottle('${item.id}')" class="px-2 py-0.5 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-200/80 text-sky-700 font-bold text-[11px]">
+                  <button type="button" onclick="openOneBottle('${item.id}')" class="px-2.5 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-200/80 text-sky-700 font-bold text-[11px]">
                     ${t('btnCardOpen1')}
                   </button>` : ''}
-                <button type="button" onclick="openFinishBottleModal('${item.id}')" class="px-2 py-0.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200/80 text-amber-700 font-bold text-[11px]">
+                <button type="button" onclick="openFinishBottleModal('${item.id}')" class="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200/80 text-amber-700 font-bold text-[11px]">
                   ${t('btnCardEmpty')}
                 </button>
-                <button type="button" onclick="removeItem('${item.id}')" class="text-slate-400 hover:text-rose-600 pl-0.5"><i class="fa-solid fa-trash"></i></button>
+                <button type="button" onclick="removeItem('${item.id}')" class="text-slate-400 hover:text-rose-600 pl-1"><i class="fa-solid fa-trash"></i></button>
               </div>
             </div>
           </div>`;
@@ -2474,6 +2597,7 @@
 
       inventory = [];
       emptiesList = [];
+      selectedGroup = null;
       saveLocalInventory();
       saveLocalEmpties();
 
